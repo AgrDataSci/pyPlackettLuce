@@ -5,7 +5,7 @@
 # Python tests in tests/ compare pyplackettluce against these values.
 #
 # Run from the repository root with R and the packages PlackettLuce,
-# psychotree, BradleyTerry2 and jsonlite installed:
+# psychotree, BradleyTerry2, survival and jsonlite installed:
 #   Rscript tests/fixtures/make_fixtures.R
 
 library(PlackettLuce)
@@ -281,6 +281,175 @@ out$preflib = list(netflix = pref(read.soc, "netflix.soc"),
                    cities = pref(read.soi, "cities.soi"),
                    skaters = pref(read.toc, "skaters.toc"),
                    qualities = pref(read.toi, "education_qualities.toi"))
+
+
+# PLADMM: test-admm, test-S3-methods-PLADMM, test-estfun-PLADMM,
+# test-itempar-PLADMM, test-predict-PLADMM, test-pltree-PLADMM -----------
+library(survival)
+salad_rankings = as.rankings(salad)
+features = data.frame(salad = LETTERS[1:4],
+                      acetic = c(0.5, 0.5, 1, 0),
+                      gluconic = c(0, 10, 0, 10))
+salad_long_rankings = data.frame(features[t(col(salad)), ],
+                                 ranking = c(t(salad)),
+                                 chid = c(t(row(salad))))
+salad_pairs = as.matrix(salad)
+salad_pairs[salad_pairs %in% c(3, 4)] = 0
+salad_pairs = as.rankings(salad_pairs)
+ip = function(x) list(value = num(x), vcov = if (!is.null(attr(x, "vcov"))) mat(attr(x, "vcov")),
+                      names = names(x))
+pladmm_values = function(m) {
+  list(coef = num(coef(m)), coef_names = names(coef(m)), pi = num(m$pi),
+       tilde_pi = num(m$tilde_pi), u = num(m$u), loglik = num(m$loglik),
+       iter = m$iter, conv = m$conv, rank = m$rank, df_residual = m$df.residual,
+       deviance = deviance(m), aic = AIC(m), vcov = mat(vcov(m)),
+       estfun = mat(estfun(m)), fitted = num(fitted(m)),
+       se = num(summary(m)$coefficients[, 2]))
+}
+anova_values = function(a) lapply(as.list(a), num)
+
+M = matrix(c(1, 2, 0, 0,
+             3, 1, 4, 0,
+             1, 4, 0, 0,
+             2, 1, 4, 3,
+             2, 3, 4, 0,
+             1, 2, 3, 0), nrow = 6, byrow = TRUE)
+Rf = as.rankings(M, "ordering")
+colnames(Rf) = c("apple", "banana", "orange", "pear")
+dat = data.frame(fruit = factor(colnames(Rf), levels = colnames(Rf)))
+m_fruit = pladmm(Rf, ~ fruit, dat, rho = 1, rtol = 1e-5)
+
+m_salad0 = pladmm(salad_rankings, ~ salad, data = features, rho = 8)
+m_salad0_tight = pladmm(salad_rankings, ~ salad, data = features, rho = 8, rtol = 1e-5)
+m_salad = pladmm(salad_rankings, ~ acetic + gluconic, data = features, rho = 8)
+m_salad_tight = pladmm(salad_rankings, ~ acetic + gluconic, data = features, rho = 8,
+                       rtol = 1e-5)
+ro = coxph(Surv(ranking, status) ~ acetic + gluconic + strata(chid),
+           data = cbind(salad_long_rankings, status = 1))
+agg = aggregate(salad_rankings)
+m_agg = pladmm(agg$ranking, ~ salad, data = features, weights = agg$freq, rho = 8)
+
+m_pairs0 = pladmm(salad_pairs, ~ salad, data = features, rho = 1, rtol = 1e-6)
+m_pairs = pladmm(salad_pairs, ~ acetic + gluconic, data = features, rho = 2)
+m_pairs_sum = pladmm(salad_pairs, ~ salad, data = features, rho = 1,
+                     contrasts = list(salad = "contr.sum"), rtol = 1e-5)
+winner = apply(salad_pairs == 1, 1, which)
+loser = apply(salad_pairs == 2, 1, which)
+lev = colnames(salad_pairs)
+contests = data.frame(winner = factor(lev[winner], levels = lev),
+                      loser = factor(lev[loser], levels = lev))
+bt_pairs = suppressWarnings(BTm(outcome = rep(1, nrow(salad_pairs)), winner, loser,
+                                ~ acetic[..] + gluconic[..],
+                                data = list(contests = contests, predictors = features)))
+
+out$pladmm = list(
+  fruit = pladmm_values(m_fruit),
+  salad0 = c(pladmm_values(m_salad0),
+             list(anova = anova_values(anova(m_salad0)))),
+  salad0_tight = c(pladmm_values(m_salad0_tight),
+                   list(itempar = ip(itempar(m_salad0_tight)),
+                        itempar_log = ip(itempar(m_salad0_tight, log = TRUE)),
+                        itempar_ref1 = ip(itempar(m_salad0_tight, ref = 1)),
+                        itempar_ref1_log = ip(itempar(m_salad0_tight, ref = 1, log = TRUE)),
+                        itempar_ref12_log = ip(itempar(m_salad0_tight, ref = 1:2, log = TRUE)),
+                        itempar_ref2_alias = ip(itempar(m_salad0_tight, ref = 2, alias = FALSE,
+                                                        log = TRUE)),
+                        predict_new = num(predict(m_salad0_tight, newdata = features[1:2, ])),
+                        predict_itempar_new = num(predict(m_salad0_tight, type = "itempar",
+                                                          newdata = features[1:2, ])))),
+  salad = c(pladmm_values(m_salad),
+            list(anova = anova_values(anova(m_salad)),
+                 anova2 = anova_values(anova(m_salad0, m_salad)),
+                 itempar = ip(itempar(m_salad)))),
+  salad_tight = pladmm_values(m_salad_tight),
+  coxph = list(coef = num(coef(ro)), loglik = as.numeric(logLik(ro)), vcov = mat(vcov(ro)),
+               estfun = mat(rowsum(estfun(ro), salad_long_rankings$chid))),
+  agg = c(pladmm_values(m_agg), list(anova = anova_values(anova(m_agg)),
+                                     itempar = ip(itempar(m_agg)))),
+  pairs0 = c(pladmm_values(m_pairs0),
+             list(itempar = ip(itempar(m_pairs0)),
+                  itempar_ref1_log = ip(itempar(m_pairs0, ref = 1, log = TRUE)))),
+  pairs = c(pladmm_values(m_pairs),
+            list(itempar_ref1_log = ip(itempar(m_pairs, ref = 1, log = TRUE)),
+                 itempar = ip(itempar(m_pairs)),
+                 predict_se = num(predict(m_pairs, se.fit = TRUE)$se.fit),
+                 pred1 = lapply(predict(m_pairs, type = "itempar", ref = 2:3, se.fit = TRUE), num),
+                 pred2 = lapply(predict(m_pairs, type = "itempar", newdata = features[2:3, ],
+                                        se.fit = TRUE), num),
+                 bt_ability = num(BTabilities(bt_pairs)[, "ability"]),
+                 bt_se = num(BTabilities(bt_pairs)[, "s.e."]))),
+  pairs_sum = c(pladmm_values(m_pairs_sum),
+                list(predict = num(predict(m_pairs_sum)),
+                     predict_se = num(predict(m_pairs_sum, se.fit = TRUE)$se.fit)))
+)
+
+# pltree with a worth formula
+G = group(salad_rankings, rep(1:2, nrow(salad_rankings) / 2))
+set.seed(2)
+zvar = data.frame(z1 = rnorm(length(G)), z2 = rpois(length(G), lambda = 2))
+t1 = pltree(G ~ ., worth = ~ acetic + gluconic, data = list(zvar, features), rho = 8)
+w = c(0.2, 0.6)
+t1w = pltree(G ~ ., worth = ~ acetic + gluconic, data = list(zvar, features),
+             weights = w, rho = 1)
+m1w = pladmm(salad, ~ acetic + gluconic, data = features,
+             weights = rep(w, nrow(salad_rankings) / 2), rho = 1)
+
+salad_rankings2 = as.rankings(salad[, -4])
+G = group(salad_rankings2, rep(1:8, nrow(salad_rankings) / 8))
+set.seed(1)
+zvar2 = data.frame(z1 = rnorm(length(G)), z2 = rpois(length(G), lambda = 2))
+t2 = pltree(G ~ ., worth = ~ acetic + gluconic, data = list(zvar2, features[1:3, ]),
+            rho = 1, minsize = 4, alpha = 0.8)
+salad_rankings_new = as.rankings(rbind(cbind(salad[2:3, -4], D = 0), salad[5:6, ]))
+G_new = group(salad_rankings_new, c(1, 1, 2, 2))
+zvar_new = rbind(zvar2[1, ], data.frame(z1 = 0, z2 = 1))
+newdata = list(cbind(data.frame(G = G_new), zvar_new), features)
+zvar2$G = G
+old_node = predict(t2, type = "node")
+
+out$pltree_worth = list(
+  one_node = list(z1 = zvar$z1, z2 = zvar$z2, coef = num(coef(t1)),
+                  itempar = num(itempar(t1)), vcov = mat(vcov(t1)[[1]]), aic = AIC(t1),
+                  coef_pladmm = num(coef(m_salad)), aic_pladmm = AIC(m_salad)),
+  weighted = list(coef = num(coef(t1w)), itempar = num(itempar(t1w)),
+                  vcov = mat(vcov(t1w)[[1]]), aic = AIC(t1w), coef_pladmm = num(coef(m1w)),
+                  aic_pladmm = AIC(m1w)),
+  two_node = list(z1 = zvar2$z1, z2 = zvar2$z2, nodeids = nodeids(t2, terminal = TRUE),
+                  coef = mat(coef(t2)), loglik = as.numeric(logLik(t2)),
+                  df = attr(logLik(t2), "df"), aic = AIC(t2),
+                  pvalue = info_node(node_party(t2))$p.value,
+                  node = num(as.numeric(old_node)),
+                  node_new = num(as.numeric(predict(t2, newdata = newdata, type = "node"))),
+                  itempar_new = mat(predict(t2, newdata = newdata, type = "itempar")),
+                  itempar_new_log = mat(predict(t2, newdata = newdata, type = "itempar",
+                                                log = TRUE)),
+                  rank_new = mat(predict(t2, newdata = newdata, type = "rank")),
+                  best = as.character(predict(t2, type = "best")),
+                  best_new = as.character(predict(t2, newdata = newdata, type = "best")),
+                  aic_new = AIC(t2, newdata = list(zvar2, features[1:3, ])),
+                  aic_node3 = AIC(t2, newdata = list(zvar2[old_node == "3", -1],
+                                                     features[1:3, ])),
+                  loglik_node3 = as.numeric(logLik(t2[[3]])))
+)
+data("Topmodel2007", package = "psychotree")
+bt5 = bttree(preference ~ ., data = Topmodel2007, minsize = 5, ref = "Anja")
+out$pltree_worth$topmodel_bt = list(itempar = mat(itempar(bt5)),
+                                    node = as.numeric(predict(bt5, type = "node")))
+G = as.grouped_rankings(Topmodel2007$preference)
+models = colnames(attr(G, "rankings"))
+models = factor(models, levels = models)
+pl5 = pltree(G ~ ., worth = ~ models,
+             data = list(Topmodel2007[, -1], data.frame(models = models)),
+             minsize = 30, rho = 1)
+newdata = list(Topmodel2007[1:3, -1], data.frame(models = models))
+out$pltree_worth$topmodel_pl = list(
+  itempar = mat(itempar(pl5)), coef = mat(coef(pl5)), loglik = as.numeric(logLik(pl5)),
+  aic = AIC(pl5), itempar_log = mat(predict(pl5, type = "itempar", log = TRUE)),
+  itempar_new = mat(predict(pl5, newdata = newdata, type = "itempar")),
+  rank_new = mat(predict(pl5, newdata = newdata, type = "rank")),
+  best = as.character(predict(pl5, type = "best")),
+  best_new = as.character(predict(pl5, newdata = newdata, type = "best")),
+  node_new = as.numeric(predict(pl5, newdata = newdata, type = "node")))
 
 writeLines(toJSON(out, digits = NA, auto_unbox = TRUE, na = "null", pretty = TRUE),
            "tests/fixtures/r_reference.json")

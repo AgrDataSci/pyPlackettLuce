@@ -3,6 +3,7 @@
 This vignette follows the Overview vignette of the R package PlackettLuce
 (Turner, Kosmidis, Firth and van Etten) and runs each example with
 pyplackettluce. The numbers match the R output printed in that vignette.
+A section on item covariates follows the examples of `pladmm`.
 
 ## Netflix rankings (README of the R package)
 
@@ -83,6 +84,39 @@ mod = PlackettLuce(R[:, list(range(83))], npseudo=0)
 # with pseudo-rankings all 87 drivers are estimable
 mod2 = PlackettLuce(R)
 summary(mod2).coefficients.iloc[83:87]
+```
+
+## Item covariates (salad)
+
+Judges ranked four salad dressings by tartness. The log-worth of each
+dressing is a linear function of its acetic and gluconic acid content,
+fitted by ADMM with `pladmm`, as in the help page of `pladmm` in R.
+
+```python
+import pandas as pd
+from pyplackettluce import group, itempar, pladmm, pltree
+from pyplackettluce.datasets import salad
+
+features = pd.DataFrame({"salad": list("ABCD"),
+                         "acetic": [0.5, 0.5, 1, 0],
+                         "gluconic": [0, 10, 0, 10]})
+res = pladmm(salad(), "~ acetic + gluconic", data=features, rho=8)
+coef(res)
+summary(res)
+res.pi        # worth from the last ADMM step
+res.tilde_pi  # worth predicted by the linear function
+itempar(res)
+```
+
+A worth formula also goes into a tree. `data` is then a list of the
+grouped data and the item covariates, one row per item.
+
+```python
+G = group(as_rankings(salad()), index=np.tile([1, 2], len(salad()) // 2))
+judges = pd.DataFrame({"z": np.random.default_rng(1).normal(size=2)})
+tree_w = pltree("G ~ z", worth="~ acetic + gluconic",
+                data=[judges.assign(G=list(G)), features], rho=8)
+coef(tree_w)
 ```
 
 ## Plackett-Luce trees (beans)

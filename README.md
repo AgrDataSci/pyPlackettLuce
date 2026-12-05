@@ -7,7 +7,7 @@
 [![License: GPL-3](https://img.shields.io/badge/license-GPL--3-blue.svg)](LICENSE)
 <!-- badges: end -->
 
-Plackett-Luce models for rankings in Python, with ties, partial rankings, pseudo-rankings and Plackett-Luce trees.
+Plackett-Luce models for rankings in Python, with ties, partial rankings, pseudo-rankings, item covariates and Plackett-Luce trees.
 
 ## A port of the R package PlackettLuce
 
@@ -69,13 +69,15 @@ The vignette in [docs/overview.md](docs/overview.md) runs every example of the R
 | PrefLib | `read_soc`, `read_soi`, `read_toc`, `read_toi` |
 | Models | `PlackettLuce` with ties, weights, pseudo-rankings, normal priors and starting values |
 | Summaries | `coef`, `vcov`, `summary`, `itempar`, `logLik`, `deviance`, `AIC`, `qvcalc`, `fitted`, `simulate`, `estfun` |
-| Trees | `pltree`, `plfit`, `predict`, `coef`, `itempar`, `vcov`, `AIC` on new data, `fitted`, `nodeids`, `plot` |
+| Item covariates | `pladmm`, a linear predictor for log-worth fitted by ADMM, with `coef`, `vcov`, `summary`, `itempar`, `predict`, `fitted`, `estfun`, `anova`, `logLik`, `AIC` |
+| Trees | `pltree`, with or without a `worth` formula, `plfit`, `predict`, `coef`, `itempar`, `vcov`, `AIC` on new data, `fitted`, `nodeids`, `plot` |
 | Data | `beans`, `nascar`, `pudding`, `salad`, and the PrefLib example files |
 
-Not ported yet: adherence (`gamma`, `adherence`), PLADMM (`pladmm` and `pltree(worth = )`) and the ordinal tests of `mob_control(ordinal = )` other than the default. They raise `NotImplementedError`.
+Not ported yet: adherence (`gamma`, `adherence`), normal priors inside trees and the ordinal tests of `mob_control(ordinal = )` other than the default. They raise `NotImplementedError`.
 
 ## How it differs from R
 
+- `pladmm` and trees with a `worth` formula run the same ADMM steps as R and give the same estimates and iteration counts, many times faster. Worth formulas take main effects of columns, as `~ acetic + gluconic`, with treatment or sum contrasts.
 - R fits by iterative scaling, BFGS or L-BFGS. The port maximises the same likelihood with L-BFGS followed by Newton steps, so estimates agree with R to its convergence tolerance, and `method` is accepted but changes nothing.
 - Random draws (`simulate`) use NumPy, so they differ from R for the same seed.
 - Plots use matplotlib instead of base R graphics.

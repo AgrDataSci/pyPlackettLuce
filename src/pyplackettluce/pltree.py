@@ -21,7 +21,9 @@ import pandas as pd
 from scipy import stats
 
 from ._likelihood import Design
-from .model import Coef, PlackettLuce, _optimise, _ref_index
+from .model import Coef, LogLik, PlackettLuce, _optimise, _ref_index
+from .pladmm import (PLADMM, _Pairs, convert_to_orderings, model_spec, objective, pladmm_estfun,
+                     pladmm_fit)
 from .rankings import GroupedRankings, Rankings, _GroupRef, na_omit
 
 __all__ = ["pltree", "PLTree", "plfit", "mob_control", "nodeids", "node_rules"]
@@ -170,6 +172,23 @@ def _fast_fit(nd, groups_mask, gweights, npseudo, start=None, ref=1, estfun=Fals
     return out
 
 
+def _pladmm_node_fit(G, wspec, mask, gweights, estfun, fit_args):
+    """Fit a PLADMM model to the groups in ``mask`` (``pladmm_mob_fit``)."""
+    rows = np.flatnonzero(np.asarray(mask, float)[G.index - 1] > 0)
+    orderings = wspec["orderings"][rows]
+    w = np.asarray(gweights, float)[G.index - 1][rows]
+    args = {k: v for k, v in fit_args.items() if k in ("rho", "maxit", "rtol", "start")}
+    res = pladmm_fit(orderings, wspec["x"].to_numpy(), w, **args)
+    out = dict(theta=res["coefficients"], ties=[1], objfun=-float(res["loglik"][-1]),
+               converged=res["conv"], fit=res, rows=rows)
+    if estfun:
+        per = pladmm_estfun(res["tilde_pi"], wspec["x"].to_numpy(), orderings, w)
+        ef = np.zeros((G.n_groups, per.shape[1]))
+        np.add.at(ef, G.index[rows] - 1, per)
+        out["estfun"] = ef[np.asarray(mask, float) > 0]
+    return out
+
+
 # ---------------------------------------------------------------------------
 # tree structure
 # ---------------------------------------------------------------------------
@@ -254,10 +273,15 @@ def pltree(formula, data, worth=None, na_action="omit", cluster=None, ref=None,
         ``"G ~ x1 + x2"`` or ``"G ~ ."``, where ``G`` names a column of
         ``data`` holding grouped rankings (``data.assign(G=G)``) and the
         right-hand side names the partitioning variables.
-    data : DataFrame
+    data : DataFrame, or a list of two DataFrames with ``worth``
         One row per group (ranker), with the grouped rankings and the
         covariates. Text and categorical columns are factors; ordered
-        categoricals are ordered factors.
+        categoricals are ordered factors. With ``worth``, a list of this
+        data frame and a data frame of item covariates, one row per item.
+    worth : str, optional
+        One-sided formula for the log-worth of the items, such as
+        ``"~ acetic + gluconic"``. Each node then holds a model fitted by
+        :func:`pladmm`, and ``rho``, ``maxit`` and ``rtol`` pass to it.
     weights : array-like, optional
         Weight per group.
     ref : int or str, optional
@@ -274,8 +298,11 @@ def pltree(formula, data, worth=None, na_action="omit", cluster=None, ref=None,
     -------
     PLTree
     """
+    features = None
     if worth is not None:
-        raise NotImplementedError("pltree with a `worth` formula (PLADMM) is not ported yet")
+        if isinstance(data, pd.DataFrame) or len(data) != 2:
+            raise ValueError("`data` should be a list of two data frames")
+        data, features = data[0], data[1]
     if gamma is not None:
         raise NotImplementedError("adherence models are not ported yet")
     control = mob_control(alpha=alpha, bonferroni=bonferroni, minsize=minsize,
@@ -303,11 +330,22 @@ def pltree(formula, data, worth=None, na_action="omit", cluster=None, ref=None,
             Z[c] = _as_factor(Z[c])
         elif Z[c].dtype == bool:
             Z[c] = Z[c].astype(float)
-    tree = _MOB(G, Z, w, control, ref=1 if ref is None else ref, npseudo=npseudo,
-                normal=normal, fit_args=kwargs).run()
-    return PLTree(tree, G, Z, w, control, formula, lhs, zvars,
-                  ref=1 if ref is None else ref, npseudo=npseudo, normal=normal,
-                  fit_args=kwargs, na_rows=na_rows, seed=seed)
+    wspec = None
+    if worth is not None:
+        wspec = model_spec(worth, features, contrasts=kwargs.pop("contrasts", None),
+                           items=G.items)
+        wspec["orderings"] = convert_to_orderings(G.rankings)
+        if "n_iter" in kwargs:
+            kwargs["maxit"] = kwargs.pop("n_iter")
+    mob = _MOB(G, Z, w, control, ref=1 if ref is None else ref, npseudo=npseudo,
+               normal=normal, fit_args=kwargs)
+    mob.worth = wspec
+    tree = mob.run()
+    out = PLTree(tree, G, Z, w, control, formula, lhs, zvars,
+                 ref=1 if ref is None else ref, npseudo=npseudo, normal=normal,
+                 fit_args=kwargs, na_rows=na_rows, seed=seed)
+    out.worth = wspec
+    return out
 
 
 class _MOB:
@@ -330,6 +368,8 @@ class _MOB:
         return w.sum() if self.control["caseweights"] else (w > 0).sum()
 
     def fit(self, mask, estfun=False, start=None):
+        if getattr(self, "worth", None) is not None:
+            return _pladmm_node_fit(self.G, self.worth, mask, self.w, estfun, self.fit_args)
         if self.normal is not None:
             raise NotImplementedError("normal priors in trees are not ported yet")
         return _fast_fit(self.nd, mask.astype(float), self.w, self.npseudo, start=start,
@@ -490,7 +530,10 @@ class _MOB:
         info = dict(theta=mod["theta"], ties=mod["ties"], objfun=mod["objfun"],
                     nobs=self.w2n(w), p_value=None, test=None, mask=mask.copy())
         if self.minsize is None:
-            ncoef = self.nd.design.n_items + len(mod["ties"]) - 1
+            if getattr(self, "worth", None) is not None:
+                ncoef = self.worth["x"].shape[1]
+            else:
+                ncoef = self.nd.design.n_items + len(mod["ties"]) - 1
             self.minsize = int(math.ceil(10 * ncoef / 1))
         terminal = False
         if self.w2n(w) < 2 * self.minsize:
@@ -602,6 +645,7 @@ class PLTree:
         self.fit_args = fit_args
         self.na_action = na_rows
         self._models = {}
+        self.worth = None
         self._rng = np.random.default_rng(seed)
 
     # -- structure --------------------------------------------------------
@@ -634,6 +678,13 @@ class PLTree:
         if id not in self._models:
             nd = self.node(id)
             mask = nd.info["mask"].astype(bool)
+            if self.worth is not None:
+                f = _pladmm_node_fit(self.G, self.worth, mask, self.weights, False,
+                                     self.fit_args)
+                self._models[id] = PLADMM(f["fit"], self.worth, self.worth["orderings"][f["rows"]],
+                                          self.weights[self.G.index - 1][f["rows"]],
+                                          self.G.items, call="pladmm_mob_fit")
+                return self._models[id]
             sub = self.G[np.flatnonzero(mask)]
             self._models[id] = PlackettLuce(sub, weights=self.weights[mask], na_action=None,
                                             npseudo=self.npseudo, normal=self.normal,
@@ -645,7 +696,7 @@ class PLTree:
         number of observations, p-value and instability tests."""
         nd = self.node(id)
         out = dict(nd.info)
-        out["coefficients"] = self.model(id).coef(ref=self.ref)
+        out["coefficients"] = self._coef(self.model(id))
         out["object"] = self.model(id)
         return out
 
@@ -653,12 +704,17 @@ class PLTree:
     def coef(self, node=None, drop=True, **kwargs):
         """Coefficients per terminal node (``coef.pltree``)."""
         ids = self.nodeids(terminal=True) if node is None else list(np.atleast_1d(node))
-        kwargs.setdefault("ref", self.ref)
-        rows = [self.model(i).coef(**kwargs) for i in ids]
+        rows = [self._coef(self.model(i), **kwargs) for i in ids]
         df = pd.DataFrame([r.to_numpy() for r in rows], index=ids, columns=rows[0].index)
         if drop and len(ids) == 1:
             return df.iloc[0]
         return df
+
+    def _coef(self, m, **kwargs):
+        if isinstance(m, PLADMM):
+            return m.coef()
+        kwargs.setdefault("ref", self.ref)
+        return m.coef(**kwargs)
 
     def itempar(self, node=None, **kwargs):
         """Item parameters per terminal node (``itempar.pltree``).
@@ -681,7 +737,7 @@ class PLTree:
         if dfsplit is None:
             dfsplit = self.control["dfsplit"]
         ids = self.nodeids(terminal=True)
-        ll = sum(self.model(i).loglik for i in ids)
+        ll = sum(float(self.model(i).logLik()) for i in ids)
         df = sum(self.model(i).rank for i in ids) + int(dfsplit) * (len(self) - len(ids))
         return LogLik(ll, df=df, nobs=self.nobs())
 
@@ -693,12 +749,18 @@ class PLTree:
         ll = self.logLik()
         if newdata is None:
             return -2 * float(ll) + k * ll.df
+        features = None
+        if self.worth is not None:
+            if isinstance(newdata, pd.DataFrame) or len(newdata) != 2:
+                raise ValueError("`newdata` should be a list of two data frames")
+            newdata, features = newdata
         lhs, _ = _parse_formula(self.formula, newdata)
         if lhs not in newdata.columns:
             raise ValueError("`newdata` must include response")
         nd = newdata.reset_index(drop=True)
         Gn = GroupedRankings.from_column(nd[lhs])
-        node = self.predict(nd, type="node").astype(int).to_numpy()
+        node = self.predict(nd if features is None else [nd, features],
+                            type="node").astype(int).to_numpy()
         LL = 0.0
         for i in self.nodeids(terminal=True):
             sel = np.flatnonzero(node == i)
@@ -706,6 +768,13 @@ class PLTree:
                 continue
             m = self.model(i)
             sub = Gn[sel]
+            if self.worth is not None:
+                X = model_spec(self.worth["formula"], features, contrasts=self.worth["contrasts"],
+                               items=Gn.items, xlevels=self.worth["xlevels"])["x"].to_numpy()
+                ords = convert_to_orderings(sub.rankings)
+                LL += objective(np.exp(X @ m.coefficients.to_numpy()), ords,
+                                np.ones(len(ords)))
+                continue
             fit = PlackettLuce(sub, start=m.coef(log=False), maxit=0, na_action="omit",
                                npseudo=self.npseudo)
             LL += fit.loglik
@@ -746,6 +815,11 @@ class PLTree:
             Worths (summing to one), ranks of the items, the best item, or
             the terminal node.
         """
+        worth_data = None
+        if newdata is not None and self.worth is not None:
+            if isinstance(newdata, pd.DataFrame) or len(newdata) != 2:
+                raise ValueError("`newdata` should be a list of two data frames")
+            newdata, worth_data = newdata
         Z = self.data if newdata is None else newdata.reset_index(drop=True)
         if newdata is not None:
             Z = Z.copy()
@@ -757,13 +831,17 @@ class PLTree:
         idx = [str(k + 1) for k in range(len(node))]
         if type == "node":
             return pd.Series([str(n) for n in node], index=idx)
-        ip = {i: self.model(i).itempar(vcov=False, **kwargs) for i in set(node)}
+        if worth_data is not None:
+            ip = {i: self.model(i).predict(newdata=worth_data, type="itempar", **kwargs)
+                  for i in set(node)}
+        else:
+            ip = {i: self.model(i).itempar(vcov=False, **kwargs) for i in set(node)}
+        cols = list(next(iter(ip.values())).index)
         if type == "itempar":
-            return pd.DataFrame([ip[n].to_numpy() for n in node], index=idx,
-                                columns=self.G.items)
+            return pd.DataFrame([ip[n].to_numpy() for n in node], index=idx, columns=cols)
         if type == "rank":
             rk = {i: stats.rankdata(-ip[i].to_numpy()) for i in ip}
-            return pd.DataFrame([rk[n] for n in node], index=idx, columns=self.G.items)
+            return pd.DataFrame([rk[n] for n in node], index=idx, columns=cols)
         if type == "best":
             return pd.Series([ip[n].index[int(np.argmax(ip[n].to_numpy()))] for n in node],
                              index=idx)
@@ -810,7 +888,7 @@ class PLTree:
                  "Fitted party:"]
 
         def coef_lines(nd, indent):
-            cf = self.model(nd.id).coef(ref=self.ref)
+            cf = self._coef(self.model(nd.id))
             txt = cf.to_string().splitlines()
             return [indent + "    " + t for t in txt]
 
@@ -826,8 +904,8 @@ class PLTree:
 
         rec(self.root, "", "root")
         ids = self.nodeids(terminal=True)
-        of = sum(self.model(i).loglik for i in ids)
-        k = np.mean([len(self.model(i).coef()) for i in ids])
+        of = sum(float(self.model(i).logLik()) for i in ids)
+        k = np.mean([len(self._coef(self.model(i))) for i in ids])
         lines += ["", f"Number of inner nodes:    {len(self) - len(ids)}",
                   f"Number of terminal nodes: {len(ids)}",
                   f"Number of parameters per node: {k:g}",
@@ -850,8 +928,10 @@ class PLTree:
         for a, i in zip(axes, ids):
             m = self.model(i)
             ip = m.itempar(ref=ref, log=not worth)
-            qv = m.qvcalc(ref=1)
-            err = qv.qvframe["quasiSE"].to_numpy()
+            if isinstance(m, PLADMM):
+                err = np.sqrt(np.diag(m.itempar(ref=ref, log=True).vcov.to_numpy()))
+            else:
+                err = m.qvcalc(ref=1).qvframe["quasiSE"].to_numpy()
             if worth:
                 err = ip.to_numpy() * err
             y = np.arange(len(ip))

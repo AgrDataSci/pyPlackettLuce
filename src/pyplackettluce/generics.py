@@ -10,7 +10,7 @@ import numpy as np
 from .qvcalc import qvcalc_default
 
 __all__ = ["coef", "vcov", "summary", "logLik", "deviance", "AIC", "BIC", "itempar",
-           "qvcalc", "fitted", "simulate", "estfun", "predict", "nobs"]
+           "qvcalc", "fitted", "simulate", "estfun", "predict", "nobs", "anova"]
 
 
 def _dispatch(name, obj, *args, **kwargs):
@@ -90,3 +90,8 @@ def predict(object, *args, **kwargs):
 def nobs(object, *args, **kwargs):
     """Number of observations (``nobs``)."""
     return _dispatch("nobs", object, *args, **kwargs)
+
+
+def anova(object, *args, **kwargs):
+    """Analysis of deviance (``anova``)."""
+    return _dispatch("anova", object, *args, **kwargs)
