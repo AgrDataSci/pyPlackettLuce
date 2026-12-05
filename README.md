@@ -1,0 +1,94 @@
+# pyPlackettLuce
+
+<!-- badges: start -->
+[![tests](https://github.com/AgrDataSci/pyPlackettLuce/actions/workflows/tests.yml/badge.svg)](https://github.com/AgrDataSci/pyPlackettLuce/actions/workflows/tests.yml)
+[![Project Status: WIP](https://www.repostatus.org/badges/latest/wip.svg)](https://www.repostatus.org/#wip)
+[![Lifecycle: experimental](https://img.shields.io/badge/lifecycle-experimental-orange.svg)](https://lifecycle.r-lib.org/articles/stages.html#experimental)
+[![License: GPL-3](https://img.shields.io/badge/license-GPL--3-blue.svg)](LICENSE)
+<!-- badges: end -->
+
+Plackett-Luce models for rankings in Python, with ties, partial rankings, pseudo-rankings and Plackett-Luce trees.
+
+## A port of the R package PlackettLuce
+
+pyPlackettLuce mirrors the R package [PlackettLuce](https://github.com/hturner/PlackettLuce) version 0.4.5. Functions, arguments, defaults and results follow the R package, so R code translates line by line. The tests are those of the R package, run against values computed in R.
+
+The model, the methods and the original code are the work of **Heather Turner, Ioannis Kosmidis, David Firth and Jacob van Etten**. The Plackett-Luce trees rest on model-based recursive partitioning by **Achim Zeileis, Torsten Hothorn and Kurt Hornik** in the R package partykit, and the quasi-variances on the R package qvcalc by **David Firth**. Please cite their work when you use this package.
+
+> Turner, H. L., van Etten, J., Firth, D. and Kosmidis, I. (2020). Modelling rankings in R: the PlackettLuce package. *Computational Statistics*, 35, 1027-1057. <https://doi.org/10.1007/s00180-020-00959-3>
+
+pyPlackettLuce is part of the analysis layer of [maniva](https://github.com/AgrDataSci/maniva), an open commons for agricultural research. It lets people and AI agents that cannot run R analyse tricot data in Python.
+
+## Install
+
+```bash
+pip install git+https://github.com/AgrDataSci/pyPlackettLuce
+```
+
+It needs numpy, scipy and pandas, and matplotlib for plots.
+
+## Use
+
+```python
+import numpy as np
+from pyplackettluce import PlackettLuce, as_rankings, coef, summary, qvcalc
+
+R = as_rankings(np.array([[1, 2, 0, 0],
+                          [4, 1, 2, 3],
+                          [2, 1, 1, 1],
+                          [1, 2, 3, 0],
+                          [2, 1, 1, 0],
+                          [1, 0, 3, 2]]),
+                items=["apple", "banana", "orange", "pear"])
+
+mod = PlackettLuce(R)
+coef(mod)              # log-worths, first item as reference
+coef(mod, log=False)   # worths that sum to one
+summary(mod)
+qvcalc(mod).qvframe
+```
+
+Trees take grouped rankings in a data frame column, as `cbind(G, data)` does in R.
+
+```python
+import pandas as pd
+from pyplackettluce import group, pltree
+
+G = group(R, index=[1, 1, 2, 2, 3, 3])
+d = pd.DataFrame({"x": [1, 2, 3]}).assign(G=list(G))
+tree = pltree("G ~ x", data=d, minsize=1)
+```
+
+The vignette in [docs/overview.md](docs/overview.md) runs every example of the R Overview vignette. [docs/r-to-python.md](docs/r-to-python.md) lists each R function with its Python counterpart.
+
+## What is ported
+
+| Area | Functions |
+|---|---|
+| Rankings | `as_rankings`, `rankings`, `group`, `aggregate`, `freq`, `rbind`, `as_grouped_rankings`, `as_aggregated_rankings`, `choices`, `complete`, `decode`, `adjacency`, `connectivity`, `is_na`, `na_omit` |
+| PrefLib | `read_soc`, `read_soi`, `read_toc`, `read_toi` |
+| Models | `PlackettLuce` with ties, weights, pseudo-rankings, normal priors and starting values |
+| Summaries | `coef`, `vcov`, `summary`, `itempar`, `logLik`, `deviance`, `AIC`, `qvcalc`, `fitted`, `simulate`, `estfun` |
+| Trees | `pltree`, `plfit`, `predict`, `coef`, `itempar`, `vcov`, `AIC` on new data, `fitted`, `nodeids`, `plot` |
+| Data | `beans`, `nascar`, `pudding`, `salad`, and the PrefLib example files |
+
+Not ported yet: adherence (`gamma`, `adherence`), PLADMM (`pladmm` and `pltree(worth = )`) and the ordinal tests of `mob_control(ordinal = )` other than the default. They raise `NotImplementedError`.
+
+## How it differs from R
+
+- R fits by iterative scaling, BFGS or L-BFGS. The port maximises the same likelihood with L-BFGS followed by Newton steps, so estimates agree with R to its convergence tolerance, and `method` is accepted but changes nothing.
+- Random draws (`simulate`) use NumPy, so they differ from R for the same seed.
+- Plots use matplotlib instead of base R graphics.
+
+## Validation
+
+`tests/` holds a Python file for each file of `tests/testthat` in the R package, plus the Overview vignette and the README. The expected values come from R (`tests/fixtures/make_fixtures.R`). Coefficients, standard errors, quasi-variances, log-likelihoods, residual degrees of freedom and trees agree with R, mostly to six decimals or better.
+
+```bash
+pip install -e ".[test]"
+pytest
+```
+
+## Licence
+
+GPL-3, as the R package PlackettLuce from which this code derives.

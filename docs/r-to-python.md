@@ -1,0 +1,33 @@
+# From R to Python
+
+Every exported function of PlackettLuce has a counterpart with the same
+name. Dots in R names become underscores, and arguments keep their
+names with the same change (`na.action` becomes `na_action`).
+
+| R | Python |
+|---|---|
+| `as.rankings(x, input = "orderings")` | `as_rankings(x, input="orderings")` |
+| `rankings(data, id, item, rank)` | `rankings(data, id, item, rank)` |
+| `group(R, index)` | `group(R, index)` |
+| `aggregate(R)`, `freq(A)` | `aggregate(R)`, `freq(A)` |
+| `as.grouped_rankings(paircomp)` | `as_grouped_rankings(x, labels=...)` |
+| `adjacency(R)`, `connectivity(R)` | `adjacency(R)`, `connectivity(R)` |
+| `choices(R)`, `complete()`, `decode()` | `choices(R)`, `complete()`, `decode()` |
+| `read.soc()`, `read.soi()`, `read.toc()`, `read.toi()` | `read_soc()`, `read_soi()`, `read_toc()`, `read_toi()` |
+| `PlackettLuce(R, npseudo, normal, weights, start)` | `PlackettLuce(R, npseudo=, normal=, weights=, start=)` |
+| `coef()`, `vcov()`, `summary()`, `itempar()` | the same, as functions or methods |
+| `logLik()`, `deviance()`, `AIC()` | the same |
+| `qvcalc(mod)` | `qvcalc(mod)`, with `.qvframe` and `.summary()` |
+| `fitted()`, `simulate()`, `estfun()` | the same |
+| `pltree(G ~ x, data)` | `pltree("G ~ x", data)` with `data["G"] = list(G)` |
+| `predict(tree, type = "node")` | `predict(tree, type="node")` |
+| `nodeids(tree, terminal = TRUE)` | `tree.nodeids(terminal=True)` |
+| `tree[[i]]$node$info$object` | `tree.model(i)` |
+| `data(beans)` | `datasets.beans()` |
+
+Row and item positions given as numbers are 1-based, as in R, wherever R
+takes them (`ref = 2`, `items = c(1, 2, 3)`). Python slicing of rankings
+(`R[0:3]`) stays 0-based.
+
+A grouped ranking sits in a data frame column as `d["G"] = list(G)` or
+`d.assign(G=list(G))`, the Python counterpart of `cbind(G, d)` in R.
