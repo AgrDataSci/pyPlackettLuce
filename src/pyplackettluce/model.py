@@ -163,10 +163,174 @@ def _optimise(fd, free, theta0, prior=None, tol=1e-7, maxit=500):
     return full(x), n_iter, converged
 
 
+METHODS = ("iterative scaling", "BFGS", "L-BFGS")
+
+
+def _pagerank_start(R, weights, npseudo):
+    """R's default starting worths: the leading eigenvector of the paired
+    comparison matrix X scaled as ``X/colSums(X)``, which divides row i by
+    the i-th column sum (scaled, undamped PageRank)."""
+    from .network import adjacency
+    X = np.asarray(adjacency(R, weights=weights), dtype=float)
+    N = X.shape[0]
+    if npseudo > 0:
+        X = np.block([[X, np.full((N, 1), npseudo)],
+                      [np.full((1, N), npseudo), np.zeros((1, 1))]])
+    with np.errstate(divide="ignore", invalid="ignore"):
+        Xn = X / X.sum(axis=0)[:, None]
+    vals, vecs = np.linalg.eig(Xn)
+    v = np.abs(vecs[:, np.argmax(np.abs(vals))])
+    return v / np.sqrt(np.sum(v ** 2))
+
+
+def _iterative_scaling(fd, theta0, npseudo, epsilon, steffensen, maxit, trace=False):
+    """Iterative scaling with Steffensen acceleration, as the default method
+    of R's PlackettLuce(): multiplicative updates of the worths, then of the
+    tie parameters, until observed and expected sufficient statistics differ
+    by less than ``epsilon``. Returns theta, the iteration count and the
+    convergence code (0 converged, 1 not)."""
+    M, T = fd.M, fd.T
+    A, B = fd.B, fd.C
+
+    def state(alpha, delta):
+        ll, g = fd.loglik_grad(np.r_[np.log(alpha), np.log(delta)])
+        expA = A - g[:M]
+        dexpB = B - g[M:]
+        return dict(alpha=alpha, delta=delta, expA=expA, dexpB=dexpB, logl=float(ll),
+                    eps=np.abs(g))
+
+    def one_update(res):
+        alpha = res["alpha"] * A / res["expA"]
+        if npseudo:
+            alpha = alpha / alpha[-1]
+        delta = res["delta"]
+        if T:
+            g = fd.loglik_grad(np.r_[np.log(alpha), np.log(delta)])[1]
+            expB = (B - g[M:]) / delta
+            delta = B / expB
+        return state(alpha, delta)
+
+    def accelerate(p, p1, p2):
+        z = p2 != p1
+        out = p2.copy()
+        out[z] = p[z] - (p1[z] - p[z]) ** 2 / (p2[z] - 2 * p1[z] + p[z])
+        return out
+
+    res = state(np.exp(theta0[:M]), np.exp(theta0[M:]))
+    conv = 0 if np.all(res["eps"] < epsilon) else 1
+    if conv == 0:
+        maxit = 0
+    it = 0
+    do_steffensen = False
+    while it < maxit:
+        if trace:
+            print(f"iter {it}, loglik: {res['logl']}")
+        it += 1
+        res = one_update(res)
+        if np.all(res["eps"] < epsilon):
+            conv = 0
+            break
+        conv = 1
+        if np.all(res["eps"] < steffensen) and not do_steffensen:
+            do_steffensen = True
+        if do_steffensen:
+            res1 = one_update(res)
+            if np.all(res1["eps"] < epsilon):
+                res, conv = res1, 0
+                break
+            res2 = one_update(res1)
+            if np.all(res2["eps"] < epsilon):
+                res, conv = res2, 0
+                break
+            alpha = accelerate(res["alpha"], res1["alpha"], res2["alpha"])
+            if np.all(alpha > 0):
+                delta = accelerate(np.r_[1.0, res["delta"]], np.r_[1.0, res1["delta"]],
+                                   np.r_[1.0, res2["delta"]])[1:]
+                res = state(alpha, delta)
+                if res["logl"] < res2["logl"]:
+                    res = res2
+                elif np.all(res["eps"] < epsilon):
+                    conv = 0
+                    break
+            else:
+                res = res2
+    if trace:
+        print(f"iter {it}, loglik: {res['logl']}")
+    return np.r_[np.log(res["alpha"]), np.log(res["delta"])], it, conv
+
+
+def _quasi_newton(fd, free, theta0, prior, method, maxit, control=None):
+    """BFGS or L-BFGS on the log-worths and log tie parameters, the
+    ``"BFGS"`` (optim) and ``"L-BFGS"`` (lbfgs) methods of R, here with
+    scipy. Returns theta, the iterations (function and gradient counts) and
+    the convergence code."""
+    theta = theta0.copy()
+
+    def negll(x):
+        t = theta.copy()
+        t[free] = x
+        ll, g = fd.loglik_grad(t)
+        if prior is not None:
+            pv, pg = prior(t)
+            ll, g = ll + pv, g + pg
+        return -float(ll), -np.asarray(g, float)[free]
+
+    opts = {"maxiter": int(maxit), "gtol": 1e-8}
+    if method == "L-BFGS":
+        opts["ftol"] = 1e-15
+    opts.update(control or {})
+    opt = minimize(negll, theta[free], jac=True,
+                   method="BFGS" if method == "BFGS" else "L-BFGS-B", options=opts)
+    theta[free] = opt.x
+    counts = {"function": int(opt.nfev), "gradient": int(getattr(opt, "njev", opt.nfev))}
+    return theta, counts, 0 if opt.success else 1
+
+
+def _fit_adherence(fd, free, theta0, prior, method, maxit, maxit_outer, control, gamma, wa,
+                   epsilon):
+    """Estimate worths, tie parameters and adherence with a gamma prior on
+    adherence, as R does: alternate a quasi-Newton fit of the worth and tie
+    parameters for fixed adherence with a fit of the log-adherence for fixed
+    worths, until the log-posterior changes by less than ``epsilon``
+    (relative), or for at most ``maxit_outer`` rounds."""
+    shape, rate = gamma["shape"], gamma["rate"]
+    theta = theta0.copy()
+    i, conv, logp = 0, 1, None
+    while True:
+        theta, _, _ = _quasi_newton(fd, free, theta, prior, method, maxit, control)
+        if i == maxit_outer:
+            break
+        adh = fd.adherence
+        ll = float(np.real(fd.loglik(theta)))
+        if prior is not None:
+            ll += float(np.real(prior(theta)[0]))
+        logp_old = logp
+        logp = ll + float(np.sum(wa * ((shape - 1) * np.log(adh) - rate * adh)))
+        if i > 0 and abs(logp_old - logp) <= epsilon * (abs(logp) + epsilon):
+            conv = 0
+            break
+        i += 1
+
+        def negpost(u):
+            a = np.exp(u)
+            ll_a, _, gu = fd.loglik_grad_adherence(theta, a)
+            val = ll_a + np.sum(wa * ((shape - 1) * u - rate * a))
+            g = gu + wa * ((shape - 1) - rate * a)
+            return -float(np.real(val)), -np.asarray(np.real(g), float)
+
+        opts = {"maxiter": int(maxit), "gtol": 1e-8}
+        if method == "L-BFGS":
+            opts["ftol"] = 1e-15
+        opt = minimize(negpost, np.log(fd.adherence), jac=True,
+                       method="BFGS" if method == "BFGS" else "L-BFGS-B", options=opts)
+        fd.adherence = np.exp(opt.x)
+    return theta, i, conv, fd.adherence.copy(), logp
+
+
 def PlackettLuce(rankings, npseudo=0.5, normal=None, gamma=None, adherence=None,
                  weights=None, na_action="omit", start=None,
-                 method="iterative scaling", epsilon=1e-7, steffensen=0.1,
-                 maxit=(500, 10), trace=False, verbose=True):
+                 method=None, epsilon=1e-7, steffensen=0.1,
+                 maxit=(500, 10), trace=False, verbose=True, control=None):
     """Fit a Plackett-Luce model to rankings, with ties and partial rankings.
 
     Python port of ``PlackettLuce()`` from the R package PlackettLuce.
@@ -182,8 +346,14 @@ def PlackettLuce(rankings, npseudo=0.5, normal=None, gamma=None, adherence=None,
     normal : dict, optional
         Multivariate normal prior on the log-worths, ``{"mu": ..., "Sigma":
         ...}``. Sets ``npseudo`` to 0.
-    gamma, adherence :
-        Adherence models are not ported yet and raise an error.
+    gamma : dict or bool, optional
+        Gamma prior on the adherence of each ranker, ``{"shape": ...,
+        "rate": ...}``; ``True`` gives shape and rate 10. Adherence is then
+        estimated together with the worths, alternating as in R. With
+        grouped rankings the rankers are the groups, else each ranking.
+    adherence : array-like, optional
+        Fixed adherence for each ranker. Adherence above 1 sharpens the
+        choices of a ranker, below 1 makes them noisier.
     weights : array-like, optional
         Weight of each ranking. Defaults to the frequencies of aggregated
         rankings. For grouped rankings, weights may be given per group.
@@ -192,14 +362,25 @@ def PlackettLuce(rankings, npseudo=0.5, normal=None, gamma=None, adherence=None,
     start : array-like or Coef, optional
         Starting values on the raw scale (worths then tie parameters), or
         coefficients of an earlier fit.
-    method, steffensen, trace :
-        Accepted for compatibility with R. The Python port always maximises
-        the likelihood with L-BFGS followed by Newton-Raphson, which reaches
-        the same estimates.
+    method : {"iterative scaling", "BFGS", "L-BFGS"}
+        Fitting algorithm, as in R. Iterative scaling (the default) follows
+        R step by step, from the same starting values, so iteration counts
+        and estimates match R, also when ``maxit`` stops it early. With a
+        normal prior iterative scaling cannot be used: the default switches
+        to BFGS, and asking for iterative scaling is an error. BFGS and
+        L-BFGS use scipy and reach the same optimum as R's optim and lbfgs.
     epsilon : float
-        Convergence tolerance on the score.
+        Iterative scaling stops when observed and expected sufficient
+        statistics differ by less than ``epsilon``.
+    steffensen : float
+        Threshold on the same differences after which iterative scaling
+        applies Steffensen acceleration.
     maxit : int or tuple
         Maximum number of iterations.
+    trace : bool
+        Print the log-likelihood at each iteration of iterative scaling.
+    control : dict, optional
+        Options passed to the scipy optimiser for BFGS and L-BFGS.
     verbose : bool
         Print notes when converting input to rankings.
 
@@ -208,10 +389,17 @@ def PlackettLuce(rankings, npseudo=0.5, normal=None, gamma=None, adherence=None,
     PlackettLuceModel
     """
     call = "PlackettLuce(rankings = R)"
-    if gamma is not None and gamma is not False:
-        raise NotImplementedError("adherence models (`gamma`) are not ported yet")
-    if adherence is not None:
-        raise NotImplementedError("adherence models (`adherence`) are not ported yet")
+    # gamma prior on adherence: TRUE gives shape = rate = 10, as in R
+    if gamma is False:
+        gamma = None
+    if gamma is True:
+        gamma = {"shape": 10.0, "rate": 10.0}
+    if gamma is not None:
+        if set(gamma) != {"shape", "rate"}:
+            raise ValueError("`gamma` must have elements `shape` and `rate`")
+        gamma = {"shape": float(gamma["shape"]), "rate": float(gamma["rate"])}
+        if gamma["shape"] != gamma["rate"]:
+            warnings.warn("mean of adherence prior is not 1")
     grouped = isinstance(rankings, GroupedRankings)
     index = None
     if isinstance(rankings, AggregatedRankings):
@@ -252,7 +440,38 @@ def PlackettLuce(rankings, npseudo=0.5, normal=None, gamma=None, adherence=None,
         raise ValueError("length(weights) == nr is not TRUE")
     if np.any(weights <= 0):
         raise ValueError("all(weights > 0L) is not TRUE")
+    maxit_outer = maxit[1] if isinstance(maxit, (tuple, list)) and len(maxit) > 1 else 10
     maxit = maxit[0] if isinstance(maxit, (tuple, list)) else maxit
+    if method is not None and method not in METHODS:
+        raise ValueError("'arg' should be one of \"iterative scaling\", \"BFGS\", \"L-BFGS\"")
+    # rankers: the groups of grouped rankings, else one per ranking
+    ranker = None
+    if grouped:
+        ranker = np.asarray(index, dtype=np.int64)
+    elif adherence is not None or gamma is not None:
+        ranker = np.arange(1, nr + 1)
+    wa = None
+    if adherence is not None:
+        adherence = np.asarray(adherence, dtype=float)
+        if len(adherence) != ranker.max():
+            raise ValueError("length(adherence) == max(ranker) is not TRUE")
+        if np.any(adherence <= 0):
+            raise ValueError("all(adherence > 0L) is not TRUE")
+    elif gamma is not None:
+        adherence = np.ones(ranker.max())
+    if gamma is not None:
+        wa = np.bincount(ranker - 1, weights=weights, minlength=ranker.max())
+    if normal is not None or gamma is not None:
+        if method == "iterative scaling":
+            raise ValueError('when a prior is specified, `method` cannot be '
+                             '`"iterative scaling"`')
+        method = method or "BFGS"
+    if normal is not None:
+        if method == "iterative scaling":
+            raise ValueError('when a prior is specified, `method` cannot be '
+                             '`"iterative scaling"`')
+        method = method or "BFGS"
+    method = method or "iterative scaling"
 
     Kinv = mu = None
     if normal is not None:
@@ -276,7 +495,8 @@ def PlackettLuce(rankings, npseudo=0.5, normal=None, gamma=None, adherence=None,
                              "item parameters with npseudo = 0")
 
     design = Design(R.matrix)
-    fd = design.data(weights, npseudo=npseudo)
+    r0 = None if ranker is None else ranker - 1
+    fd = design.data(weights, npseudo=npseudo, adherence=adherence, ranker=r0)
     T = fd.T
     M = fd.M
     theta0 = np.zeros(M + T)
@@ -299,12 +519,18 @@ def PlackettLuce(rankings, npseudo=0.5, normal=None, gamma=None, adherence=None,
             lam = lam - (np.log(alpha).mean() if not isinstance(start, Coef) else 0.0)
         theta0[:N] = lam
         theta0[M:] = np.log(delta)
+    if start is None and normal is None:
+        # R's default start: PageRank worths and tie parameters of 0.1
+        alpha0 = _pagerank_start(R, weights, npseudo)
+        if npseudo > 0:
+            alpha0 = alpha0 / alpha0[-1]
+        theta0[:M] = np.log(alpha0)
+        theta0[M:] = np.log(0.1)
     if npseudo > 0:
         free = np.r_[0:N, M:M + T]
     elif normal is not None:
         free = np.arange(M + T)
     else:
-        theta0[:N] -= theta0[0]
         free = np.r_[1:N, M:M + T]
 
     prior = None
@@ -317,19 +543,34 @@ def PlackettLuce(rankings, npseudo=0.5, normal=None, gamma=None, adherence=None,
             g[:N] = -(Kinv @ diff)
             return val, g
 
-    if maxit == 0:
-        theta, n_iter, converged = theta0, 0, True
+    logp = None
+    if gamma is not None:
+        theta, n_iter, conv, adherence, logp = _fit_adherence(
+            fd, free, theta0, prior, method, maxit, maxit_outer, control, gamma, wa, epsilon)
+    elif method == "iterative scaling":
+        theta, n_iter, conv = _iterative_scaling(fd, theta0, npseudo > 0, epsilon, steffensen,
+                                                 maxit, trace=trace)
+    elif maxit == 0:
+        theta, n_iter, conv = theta0, {"function": 0, "gradient": 0}, 0
     else:
-        theta, n_iter, converged = _optimise(fd, free, theta0, prior, tol=epsilon, maxit=maxit)
+        theta, n_iter, conv = _quasi_newton(fd, free, theta0, prior, method, maxit, control)
+    if npseudo == 0 and normal is None:
+        # identify the scale by the first item (R leaves it free, coef()
+        # divides by the reference)
+        theta[:N] -= theta[0]
+    converged = conv == 0
     if not converged:
         warnings.warn("Iterations have not converged.")
     logposterior = None
-    if normal is not None:
+    if gamma is not None:
+        logposterior = logp
+    elif normal is not None:
         logposterior = float(np.real(fd.loglik(theta) + prior(theta)[0]))
 
     lam = theta[:N]
     ld = theta[M:]
-    obs = design.data(weights, npseudo=0, tie_orders=fd.tie_orders)
+    obs = design.data(weights, npseudo=0, tie_orders=fd.tie_orders, adherence=adherence,
+                      ranker=r0)
     theta_obs = np.r_[lam, ld]
     loglik = float(obs.loglik(theta_obs))
     null_loglik = float(obs.loglik(np.zeros(N + T)))
@@ -360,6 +601,9 @@ def PlackettLuce(rankings, npseudo=0.5, normal=None, gamma=None, adherence=None,
         npseudo=npseudo,
         design=design,
         index=index,
+        adherence=adherence,
+        ranker=ranker,
+        gamma=gamma,
     )
     return model
 
@@ -454,16 +698,44 @@ class PlackettLuceModel:
         out.const = const
         return out
 
-    def _vcov_base(self):
+    def _adherence_fd(self, npseudo=0):
+        r0 = None if getattr(self, "ranker", None) is None else self.ranker - 1
+        return self.design.data(self.weights, npseudo=npseudo, tie_orders=self.ties[1:],
+                                adherence=getattr(self, "adherence", None), ranker=r0)
+
+    def _vcov_base(self, type="expected"):
         """Covariance of the log-scale parameters with the first item as
         reference (or of all log-worths under a normal prior)."""
-        if self._vcov_cache is not None:
-            return self._vcov_cache
+        cache = self._vcov_cache if isinstance(self._vcov_cache, dict) else {}
+        self._vcov_cache = cache
+        key = type if getattr(self, "gamma", None) is not None else "expected"
+        if key in cache:
+            return cache[key]
         N = self.n_items
         T = len(self.ties) - 1
-        fd = self.design.data(self.weights, npseudo=0, tie_orders=self.ties[1:])
+        fd = self._adherence_fd()
         theta = np.r_[self._lam(), self._ld()]
-        info = -fd.hessian(theta)
+        if getattr(self, "gamma", None) is not None:
+            # Information for worth and tie parameters with the estimated
+            # log-adherence eliminated, as R's vcov.PlackettLuce: the
+            # expected information adds back the (y - mu) * d2 eta terms
+            # that the observed information carries for the nonlinear
+            # adherence, then the gamma prior on log-adherence.
+            Htt, Hut, Huu = fd.adherence_information(theta, self.adherence)
+            info = -Htt
+            BL = -Hut
+            BR = -Huu
+            if type == "expected":
+                _, _, gu = fd.loglik_grad_adherence(theta, self.adherence)
+                BL[:, :N] += fd.ranker_scores(theta, self.adherence)[:, :N]
+                BR = BR + gu
+            elif type != "observed":
+                raise ValueError("'arg' should be one of \"expected\", \"observed\"")
+            wa = np.bincount(self.ranker - 1, weights=self.weights, minlength=len(self.adherence))
+            BR = BR + self.gamma["rate"] * self.adherence * wa
+            info = info - BL.T @ (BL / BR[:, None])
+        else:
+            info = -fd.hessian(theta)
         V = np.zeros((N + T, N + T))
         if self.normal is not None:
             info[:N, :N] += self.normal["invSigma"]
@@ -472,18 +744,22 @@ class PlackettLuceModel:
             keep = np.arange(1, N + T)
             V[np.ix_(keep, keep)] = np.linalg.inv(info[np.ix_(keep, keep)])
         V = 0.5 * (V + V.T)
-        self._vcov_cache = V
+        cache[key] = V
         return V
 
     def vcov(self, ref=1, type="expected"):
         """Covariance matrix of the log-scale coefficients (``vcov``).
 
-        For the Plackett-Luce model without adherence the expected and
-        observed information are equal, so ``type`` makes no difference.
+        Without estimated adherence the expected and observed information
+        are equal. With adherence estimated under a gamma prior the model is
+        nonlinear in its parameters, and ``type`` chooses the expected
+        (default) or observed information, as in R. The adherence
+        parameters are accounted for, but only the block for the worth and
+        tie parameters is returned.
         """
         N = self.n_items
         T = len(self.ties) - 1
-        V = self._vcov_base()
+        V = self._vcov_base(type)
         refidx = _ref_index(ref, self.items)
         C = np.eye(N + T)
         C[:N, refidx] -= 1.0 / len(refidx)
@@ -568,7 +844,7 @@ class PlackettLuceModel:
         """Score contributions per ranking (``estfun.PlackettLuce``)."""
         N = self.n_items
         T = len(self.ties) - 1
-        fd = self.design.data(self.weights, npseudo=0, tie_orders=self.ties[1:])
+        fd = self._adherence_fd()
         E = fd.estfun(np.r_[self._lam(), self._ld()])
         names = self.items + self.tie_names
         df = pd.DataFrame(E, columns=names)
@@ -595,11 +871,14 @@ class PlackettLuceModel:
         delta[d] = np.r_[1.0, self.coefficients.to_numpy()[N:]]
         if free:
             ch = ch[ch["alternatives"].map(len) != 1].reset_index(drop=True)
-        lam = np.log(alpha)
+        lam0 = np.log(alpha)
+        adh = getattr(self, "adherence", None)
         fitted = []
-        for c, a in zip(ch["choices"], ch["alternatives"]):
+        for c, a, rk in zip(ch["choices"], ch["alternatives"], ch["ranking"]):
             c0 = [k - 1 for k in c]
             a0 = [k - 1 for k in a]
+            # with adherence each log-worth is scaled by the ranker's adherence
+            lam = lam0 if adh is None else adh[self.ranker[rk - 1] - 1] * lam0
             num = delta[len(c0)] * np.exp(lam[c0].mean())
             den = 0.0
             for k in d:
@@ -613,6 +892,9 @@ class PlackettLuceModel:
             fitted.append(num / den)
         ch["fitted"] = fitted
         ch["n"] = self.weights[ch["ranking"].to_numpy() - 1].astype(int)
+        if aggregate and adh is not None:
+            warnings.warn("`aggregate` ignored when `object$adherence` is not `NULL`")
+            return ch
         if aggregate:
             key = [str(c) + "|" + str(a) for c, a in zip(ch["choices"], ch["alternatives"])]
             first = {}

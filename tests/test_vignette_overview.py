@@ -34,12 +34,12 @@ def test_pudding():
     rows += [[[i, j], None] for i, j in zip(p["i"], p["j"])]
     R = as_rankings(rows, input="orderings")
     w = np.r_[p["w_ij"], p["w_ji"], p["t_ij"]]
-    # R stops at maxit = 7 here, as Davidson (1970); the converged fit
-    # agrees to about 1e-5
-    mod = PlackettLuce(R, weights=w, npseudo=0)
+    # R stops at maxit = 7 here, as Davidson (1970), and so does the port
+    with pytest.warns(UserWarning, match="not converged"):
+        mod = PlackettLuce(R, weights=w, npseudo=0, maxit=7)
     assert np.allclose(coef(mod, log=False),
                        [0.1388005, 0.1729985, 0.1617420, 0.1653930, 0.1586805, 0.2023855,
-                        0.7468147], atol=5e-5)
+                        0.7468147], atol=5e-8)
     s = summary(mod).coefficients
     assert np.allclose(s["Std. Error"].to_numpy()[1:],
                        [0.1872, 0.1935, 0.1882, 0.1927, 0.1924, 0.0825], atol=5e-5)

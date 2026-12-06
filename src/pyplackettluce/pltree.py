@@ -172,6 +172,26 @@ def _fast_fit(nd, groups_mask, gweights, npseudo, start=None, ref=1, estfun=Fals
     return out
 
 
+def _model_node_fit(G, mask, gweights, npseudo, ref, estfun, fit_args):
+    """Fit the full PlackettLuce() model to the groups in ``mask``, as plfit()
+    does, for models the fast path does not cover (estimated adherence)."""
+    groups = np.flatnonzero(np.asarray(mask, float) > 0)
+    sub = G[groups]
+    w = np.asarray(gweights, float)[groups]
+    args = {k: v for k, v in fit_args.items() if k not in ("start",)}
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        res = PlackettLuce(sub, weights=w, na_action=None, npseudo=npseudo, **args)
+    out = dict(theta=np.r_[res._lam(), res._ld()], ties=res.ties, objfun=-float(res.loglik),
+               converged=res.conv == 0)
+    if estfun:
+        per = res.estfun(ref=ref).to_numpy()
+        ef = np.zeros((sub.n_groups, per.shape[1]))
+        np.add.at(ef, sub.index - 1, per)
+        out["estfun"] = ef
+    return out
+
+
 def _pladmm_node_fit(G, wspec, mask, gweights, estfun, fit_args):
     """Fit a PLADMM model to the groups in ``mask`` (``pladmm_mob_fit``)."""
     rows = np.flatnonzero(np.asarray(mask, float)[G.index - 1] > 0)
@@ -303,8 +323,11 @@ def pltree(formula, data, worth=None, na_action="omit", cluster=None, ref=None,
         if isinstance(data, pd.DataFrame) or len(data) != 2:
             raise ValueError("`data` should be a list of two data frames")
         data, features = data[0], data[1]
-    if gamma is not None:
-        raise NotImplementedError("adherence models are not ported yet")
+    if "adherence" in kwargs:
+        raise ValueError("adherence can not be fixed in a Plackett-Luce tree")
+    if gamma is not None and gamma is not False:
+        # adherence estimated in each node, as plfit(gamma = ) in R
+        kwargs["gamma"] = gamma
     control = mob_control(alpha=alpha, bonferroni=bonferroni, minsize=minsize,
                          maxdepth=maxdepth, mtry=mtry, trim=trim, breakties=breakties,
                          parm=parm, dfsplit=dfsplit, prune=prune, restart=restart,
@@ -372,6 +395,9 @@ class _MOB:
             return _pladmm_node_fit(self.G, self.worth, mask, self.w, estfun, self.fit_args)
         if self.normal is not None:
             raise NotImplementedError("normal priors in trees are not ported yet")
+        if self.fit_args.get("gamma") is not None:
+            return _model_node_fit(self.G, mask, self.w, self.npseudo, self.ref, estfun,
+                                   self.fit_args)
         return _fast_fit(self.nd, mask.astype(float), self.w, self.npseudo, start=start,
                          ref=self.ref, estfun=estfun)
 
@@ -775,8 +801,12 @@ class PLTree:
                 LL += objective(np.exp(X @ m.coefficients.to_numpy()), ords,
                                 np.ones(len(ords)))
                 continue
-            fit = PlackettLuce(sub, start=m.coef(log=False), maxit=0, na_action="omit",
-                               npseudo=self.npseudo)
+            # coefficients fixed to get the log-likelihood; suppress the
+            # warning due to fixing maxit, as R does
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                fit = PlackettLuce(sub, start=m.coef(log=False), maxit=0, na_action="omit",
+                                   npseudo=self.npseudo)
             LL += fit.loglik
         return -2 * LL + 2 * ll.df
 

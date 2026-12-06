@@ -37,7 +37,9 @@ j_wins = [[j, i] for i, j in zip(p["i"], p["j"])]
 ties = [[[i, j], None] for i, j in zip(p["i"], p["j"])]
 R = as_rankings(i_wins + j_wins + ties, input="orderings")
 w = np.r_[p["w_ij"], p["w_ji"], p["t_ij"]]
-mod = PlackettLuce(R, weights=w, npseudo=0)
+# stop after seven iterations, as Davidson (1970) did; this warns that
+# the iterations have not converged
+mod = PlackettLuce(R, weights=w, npseudo=0, maxit=7)
 coef(mod, log=False)
 summary(mod)
 summary(mod, ref=None)
@@ -45,9 +47,8 @@ qv = qvcalc(mod)
 qv.summary()
 ```
 
-R stops this fit after seven iterations (`maxit = 7`) to match Davidson.
-The Python fit runs to convergence, so its estimates differ from the
-vignette in the fifth decimal.
+Iterative scaling follows R step by step, so the estimates after seven
+iterations equal those printed in the R vignette.
 
 ## Disconnected networks and pseudo-rankings
 
