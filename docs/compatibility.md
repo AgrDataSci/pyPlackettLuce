@@ -1,0 +1,59 @@
+# Compatibility with R PlackettLuce
+
+pyPlackettLuce is a native Python port. It needs no R at run time. R is used only to generate the reference values in `tests/fixtures/` with `tests/fixtures/make_fixtures.R`.
+
+## Reference
+
+| | Version | Source |
+|---|---|---|
+| PlackettLuce | 0.4.5 (CRAN) | hturner/PlackettLuce `master` at 411b1ef, which has no 0.4.5 tag |
+| partykit | 1.2.29 | CRAN |
+| psychotree | 0.16.3 | CRAN, for the Bradley-Terry tree comparisons |
+| qvcalc | 1.0.4 | CRAN |
+| R | 4.5.3 | conda-forge |
+
+## Status of each R export
+
+**Verified** means a test compares the Python result with R values in the fixtures, or with a value derived from them, at the tolerance given. **Python only** marks additions with no R counterpart.
+
+| R | Python | Status | Notes |
+|---|---|---|---|
+| `as.rankings()`, `rankings()` | `as_rankings()`, `rankings()` | Verified, exact | dense, orderings, top-n, long input, ties, partial rankings |
+| `group()`, `as.grouped_rankings()` | `group()`, `as_grouped_rankings()` | Verified, exact | `grouped_rankings()` is deprecated in R; use `group()` |
+| `aggregate()`, `freq()`, `as.aggregated_rankings()` | same | Verified, exact | |
+| `rbind()` | `rbind()` | Verified, exact | items aligned by name |
+| `adjacency()`, `connectivity()` | same | Verified, exact | connected, weakly connected and disconnected networks |
+| `choices()`, `complete()`, `decode()` | same | Verified, exact | `decode()` takes a dict or named Series for the named vector of R |
+| `read.soc()`, `read.soi()`, `read.toc()`, `read.toi()` | `read_soc()` and so on | Verified, exact | |
+| `PlackettLuce()` | `PlackettLuce()` | Verified, 1e-12 for iterative scaling | see Algorithms |
+| `coef()`, `logLik()`, `deviance()`, `AIC()`, `vcov()`, `summary()` | same | Verified, 1e-6 or tighter | `vcov()` with and without normal priors |
+| `itempar()` | `itempar()` | Verified, 1e-6 | `ref`, `alias`, `log`, `vcov` |
+| `qvcalc()` | `qvcalc()` | Verified, 1e-6 | quasi-variances and worst errors |
+| `fitted()`, `estfun()` | same | Verified, 1e-6 | |
+| `simulate()` | `simulate()` | Distributional check | NumPy draws, so not the same stream as R for one seed; a test recovers the parameters on average |
+| `pladmm()` and methods | `pladmm()` | Verified, 1e-10 | same steps, estimates and iteration counts as R |
+| `pltree()`, `plfit()` | `pltree()`, `plfit()` | Verified, splits exact, coefficients 1e-6 | score tests, `minsize`, `maxdepth`, `alpha`, binary and ordered splits |
+| `pltree(worth = )` | `pltree(worth=)` | Verified, 1e-10 | including the Topmodel2007 tree |
+| `predict()`, `AIC(newdata)` of trees | same | Verified | node, itempar, rank, best |
+| | `nobs()`, `BIC()` | Python only | R has no `nobs()` method for PlackettLuce, so `BIC()` fails there |
+
+## Algorithms
+
+`method` works as in R.
+
+- **Iterative scaling** (the default) follows R step by step from R's starting values (PageRank worths, tie parameters at 0.1), with Steffensen acceleration and the same stopping rule. Estimates agree to 1e-12 and iteration counts match, also when `maxit` stops early. In one known case, the pudding data run to convergence, R stops one iteration later because its stopping statistic rounds to between 1e-7 and 2e-7 at iteration 10 where Python's is 2.4e-8. The path to that point is identical and the estimates differ by 2e-10.
+- **BFGS** and **L-BFGS** use scipy instead of `optim()` and lbfgs. They reach the same optimum, within the optimiser tolerance, but the iteration counts and the last digits differ from R. `control` passes options to scipy.
+- With a normal prior the default switches to BFGS, and asking for iterative scaling is an error, as in R.
+
+## Not supported
+
+| R | Behaviour in Python |
+|---|---|
+| Adherence models, `PlackettLuce(gamma = , adherence = )` | `NotImplementedError` |
+| Normal priors inside `pltree()` | `NotImplementedError` |
+| `mob_control(ordinal = )` other than the default chi-squared test | `NotImplementedError` |
+| `str()` | use `print()` or `repr()` |
+
+## Tolerances
+
+Exact for rankings, labels and tree partitions. 1e-12 for iterative scaling estimates and log-likelihoods. 1e-10 for PLADMM. 1e-6 for standard errors, quasi-variances and tree coefficients, set by the convergence tolerance of R. Comparisons with R's own `expect_equal()` tolerance of 1e-4 are kept where the R tests use it, for example PLADMM against `PlackettLuce()`.

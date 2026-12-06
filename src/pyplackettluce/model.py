@@ -163,10 +163,133 @@ def _optimise(fd, free, theta0, prior=None, tol=1e-7, maxit=500):
     return full(x), n_iter, converged
 
 
+METHODS = ("iterative scaling", "BFGS", "L-BFGS")
+
+
+def _pagerank_start(R, weights, npseudo):
+    """R's default starting worths: the leading eigenvector of the paired
+    comparison matrix X scaled as ``X/colSums(X)``, which divides row i by
+    the i-th column sum (scaled, undamped PageRank)."""
+    from .network import adjacency
+    X = np.asarray(adjacency(R, weights=weights), dtype=float)
+    N = X.shape[0]
+    if npseudo > 0:
+        X = np.block([[X, np.full((N, 1), npseudo)],
+                      [np.full((1, N), npseudo), np.zeros((1, 1))]])
+    with np.errstate(divide="ignore", invalid="ignore"):
+        Xn = X / X.sum(axis=0)[:, None]
+    vals, vecs = np.linalg.eig(Xn)
+    v = np.abs(vecs[:, np.argmax(np.abs(vals))])
+    return v / np.sqrt(np.sum(v ** 2))
+
+
+def _iterative_scaling(fd, theta0, npseudo, epsilon, steffensen, maxit, trace=False):
+    """Iterative scaling with Steffensen acceleration, as the default method
+    of R's PlackettLuce(): multiplicative updates of the worths, then of the
+    tie parameters, until observed and expected sufficient statistics differ
+    by less than ``epsilon``. Returns theta, the iteration count and the
+    convergence code (0 converged, 1 not)."""
+    M, T = fd.M, fd.T
+    A, B = fd.B, fd.C
+
+    def state(alpha, delta):
+        ll, g = fd.loglik_grad(np.r_[np.log(alpha), np.log(delta)])
+        expA = A - g[:M]
+        dexpB = B - g[M:]
+        return dict(alpha=alpha, delta=delta, expA=expA, dexpB=dexpB, logl=float(ll),
+                    eps=np.abs(g))
+
+    def one_update(res):
+        alpha = res["alpha"] * A / res["expA"]
+        if npseudo:
+            alpha = alpha / alpha[-1]
+        delta = res["delta"]
+        if T:
+            g = fd.loglik_grad(np.r_[np.log(alpha), np.log(delta)])[1]
+            expB = (B - g[M:]) / delta
+            delta = B / expB
+        return state(alpha, delta)
+
+    def accelerate(p, p1, p2):
+        z = p2 != p1
+        out = p2.copy()
+        out[z] = p[z] - (p1[z] - p[z]) ** 2 / (p2[z] - 2 * p1[z] + p[z])
+        return out
+
+    res = state(np.exp(theta0[:M]), np.exp(theta0[M:]))
+    conv = 0 if np.all(res["eps"] < epsilon) else 1
+    if conv == 0:
+        maxit = 0
+    it = 0
+    do_steffensen = False
+    while it < maxit:
+        if trace:
+            print(f"iter {it}, loglik: {res['logl']}")
+        it += 1
+        res = one_update(res)
+        if np.all(res["eps"] < epsilon):
+            conv = 0
+            break
+        conv = 1
+        if np.all(res["eps"] < steffensen) and not do_steffensen:
+            do_steffensen = True
+        if do_steffensen:
+            res1 = one_update(res)
+            if np.all(res1["eps"] < epsilon):
+                res, conv = res1, 0
+                break
+            res2 = one_update(res1)
+            if np.all(res2["eps"] < epsilon):
+                res, conv = res2, 0
+                break
+            alpha = accelerate(res["alpha"], res1["alpha"], res2["alpha"])
+            if np.all(alpha > 0):
+                delta = accelerate(np.r_[1.0, res["delta"]], np.r_[1.0, res1["delta"]],
+                                   np.r_[1.0, res2["delta"]])[1:]
+                res = state(alpha, delta)
+                if res["logl"] < res2["logl"]:
+                    res = res2
+                elif np.all(res["eps"] < epsilon):
+                    conv = 0
+                    break
+            else:
+                res = res2
+    if trace:
+        print(f"iter {it}, loglik: {res['logl']}")
+    return np.r_[np.log(res["alpha"]), np.log(res["delta"])], it, conv
+
+
+def _quasi_newton(fd, free, theta0, prior, method, maxit, control=None):
+    """BFGS or L-BFGS on the log-worths and log tie parameters, the
+    ``"BFGS"`` (optim) and ``"L-BFGS"`` (lbfgs) methods of R, here with
+    scipy. Returns theta, the iterations (function and gradient counts) and
+    the convergence code."""
+    theta = theta0.copy()
+
+    def negll(x):
+        t = theta.copy()
+        t[free] = x
+        ll, g = fd.loglik_grad(t)
+        if prior is not None:
+            pv, pg = prior(t)
+            ll, g = ll + pv, g + pg
+        return -float(ll), -np.asarray(g, float)[free]
+
+    opts = {"maxiter": int(maxit), "gtol": 1e-8}
+    if method == "L-BFGS":
+        opts["ftol"] = 1e-15
+    opts.update(control or {})
+    opt = minimize(negll, theta[free], jac=True,
+                   method="BFGS" if method == "BFGS" else "L-BFGS-B", options=opts)
+    theta[free] = opt.x
+    counts = {"function": int(opt.nfev), "gradient": int(getattr(opt, "njev", opt.nfev))}
+    return theta, counts, 0 if opt.success else 1
+
+
 def PlackettLuce(rankings, npseudo=0.5, normal=None, gamma=None, adherence=None,
                  weights=None, na_action="omit", start=None,
-                 method="iterative scaling", epsilon=1e-7, steffensen=0.1,
-                 maxit=(500, 10), trace=False, verbose=True):
+                 method=None, epsilon=1e-7, steffensen=0.1,
+                 maxit=(500, 10), trace=False, verbose=True, control=None):
     """Fit a Plackett-Luce model to rankings, with ties and partial rankings.
 
     Python port of ``PlackettLuce()`` from the R package PlackettLuce.
@@ -192,14 +315,25 @@ def PlackettLuce(rankings, npseudo=0.5, normal=None, gamma=None, adherence=None,
     start : array-like or Coef, optional
         Starting values on the raw scale (worths then tie parameters), or
         coefficients of an earlier fit.
-    method, steffensen, trace :
-        Accepted for compatibility with R. The Python port always maximises
-        the likelihood with L-BFGS followed by Newton-Raphson, which reaches
-        the same estimates.
+    method : {"iterative scaling", "BFGS", "L-BFGS"}
+        Fitting algorithm, as in R. Iterative scaling (the default) follows
+        R step by step, from the same starting values, so iteration counts
+        and estimates match R, also when ``maxit`` stops it early. With a
+        normal prior iterative scaling cannot be used: the default switches
+        to BFGS, and asking for iterative scaling is an error. BFGS and
+        L-BFGS use scipy and reach the same optimum as R's optim and lbfgs.
     epsilon : float
-        Convergence tolerance on the score.
+        Iterative scaling stops when observed and expected sufficient
+        statistics differ by less than ``epsilon``.
+    steffensen : float
+        Threshold on the same differences after which iterative scaling
+        applies Steffensen acceleration.
     maxit : int or tuple
         Maximum number of iterations.
+    trace : bool
+        Print the log-likelihood at each iteration of iterative scaling.
+    control : dict, optional
+        Options passed to the scipy optimiser for BFGS and L-BFGS.
     verbose : bool
         Print notes when converting input to rankings.
 
@@ -253,6 +387,14 @@ def PlackettLuce(rankings, npseudo=0.5, normal=None, gamma=None, adherence=None,
     if np.any(weights <= 0):
         raise ValueError("all(weights > 0L) is not TRUE")
     maxit = maxit[0] if isinstance(maxit, (tuple, list)) else maxit
+    if method is not None and method not in METHODS:
+        raise ValueError("'arg' should be one of \"iterative scaling\", \"BFGS\", \"L-BFGS\"")
+    if normal is not None:
+        if method == "iterative scaling":
+            raise ValueError('when a prior is specified, `method` cannot be '
+                             '`"iterative scaling"`')
+        method = method or "BFGS"
+    method = method or "iterative scaling"
 
     Kinv = mu = None
     if normal is not None:
@@ -299,12 +441,18 @@ def PlackettLuce(rankings, npseudo=0.5, normal=None, gamma=None, adherence=None,
             lam = lam - (np.log(alpha).mean() if not isinstance(start, Coef) else 0.0)
         theta0[:N] = lam
         theta0[M:] = np.log(delta)
+    if start is None and normal is None:
+        # R's default start: PageRank worths and tie parameters of 0.1
+        alpha0 = _pagerank_start(R, weights, npseudo)
+        if npseudo > 0:
+            alpha0 = alpha0 / alpha0[-1]
+        theta0[:M] = np.log(alpha0)
+        theta0[M:] = np.log(0.1)
     if npseudo > 0:
         free = np.r_[0:N, M:M + T]
     elif normal is not None:
         free = np.arange(M + T)
     else:
-        theta0[:N] -= theta0[0]
         free = np.r_[1:N, M:M + T]
 
     prior = None
@@ -317,10 +465,18 @@ def PlackettLuce(rankings, npseudo=0.5, normal=None, gamma=None, adherence=None,
             g[:N] = -(Kinv @ diff)
             return val, g
 
-    if maxit == 0:
-        theta, n_iter, converged = theta0, 0, True
+    if method == "iterative scaling":
+        theta, n_iter, conv = _iterative_scaling(fd, theta0, npseudo > 0, epsilon, steffensen,
+                                                 maxit, trace=trace)
+    elif maxit == 0:
+        theta, n_iter, conv = theta0, {"function": 0, "gradient": 0}, 0
     else:
-        theta, n_iter, converged = _optimise(fd, free, theta0, prior, tol=epsilon, maxit=maxit)
+        theta, n_iter, conv = _quasi_newton(fd, free, theta0, prior, method, maxit, control)
+    if npseudo == 0 and normal is None:
+        # identify the scale by the first item (R leaves it free, coef()
+        # divides by the reference)
+        theta[:N] -= theta[0]
+    converged = conv == 0
     if not converged:
         warnings.warn("Iterations have not converged.")
     logposterior = None

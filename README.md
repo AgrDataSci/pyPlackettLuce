@@ -59,7 +59,7 @@ d = pd.DataFrame({"x": [1, 2, 3]}).assign(G=list(G))
 tree = pltree("G ~ x", data=d, minsize=1)
 ```
 
-The vignette in [docs/overview.md](docs/overview.md) runs every example of the R Overview vignette. [docs/r-to-python.md](docs/r-to-python.md) lists each R function with its Python counterpart.
+The vignette in [docs/overview.md](docs/overview.md) runs every example of the R Overview vignette. [docs/r-to-python.md](docs/r-to-python.md) lists each R function with its Python counterpart. [docs/compatibility.md](docs/compatibility.md) gives the status of each function against R: verified, deliberately different or not ported.
 
 ## What is ported
 
@@ -78,7 +78,7 @@ Not ported yet: adherence (`gamma`, `adherence`), normal priors inside trees and
 ## How it differs from R
 
 - `pladmm` and trees with a `worth` formula run the same ADMM steps as R and give the same estimates and iteration counts, many times faster. Worth formulas take main effects of columns, as `~ acetic + gluconic`, with treatment or sum contrasts.
-- R fits by iterative scaling, BFGS or L-BFGS. The port maximises the same likelihood with L-BFGS followed by Newton steps, so estimates agree with R to its convergence tolerance, and `method` is accepted but changes nothing.
+- `method` works as in R. Iterative scaling, the default, follows R step by step from R's starting values, with Steffensen acceleration, so estimates and iteration counts match R, also when `maxit` stops it early. BFGS and L-BFGS use scipy instead of optim and lbfgs and reach the same optimum. With a normal prior the default switches to BFGS, as in R.
 - Random draws (`simulate`) use NumPy, so they differ from R for the same seed.
 - Plots use matplotlib instead of base R graphics.
 

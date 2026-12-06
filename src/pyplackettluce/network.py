@@ -138,9 +138,10 @@ def decode(orderings, items, code=None):
     ----------
     orderings : DataFrame
         Coded orderings, one column per position.
-    items : DataFrame or list
+    items : DataFrame, dict, Series or list
         A data frame with one row per ordering and one column per code, or
-        a single list of items used for every ordering.
+        the items used for every ordering: a dict or named Series mapping
+        codes to items, as a named vector in R, or a list in code order.
     code : list, optional
         The codes, in the column order of ``items``. Defaults to the column
         names of ``items`` when the orderings hold text, else 1, 2, ...
@@ -153,12 +154,20 @@ def decode(orderings, items, code=None):
             raise ValueError("items must be provided for every ordering, nrow(items) should be: "
                              f"{len(orderings)}")
     else:
-        items_list = list(items)
+        named = None
+        if isinstance(items, dict):
+            named = list(items.keys())
+            items_list = list(items.values())
+        elif isinstance(items, pd.Series):
+            named = list(items.index)
+            items_list = items.tolist()
+        else:
+            items_list = list(items)
     first = orderings.iloc[:, 0]
     is_char = first.map(lambda v: isinstance(v, str)).any()
     if code is None:
         if is_char:
-            code = list(items_df.columns) if per_row else None
+            code = list(items_df.columns) if per_row else named
             if code is None:
                 raise ValueError("`code` is needed to decode text orderings with a list of items")
         else:

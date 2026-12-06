@@ -451,6 +451,37 @@ out$pltree_worth$topmodel_pl = list(
   best_new = as.character(predict(pl5, newdata = newdata, type = "best")),
   node_new = as.numeric(predict(pl5, newdata = newdata, type = "node")))
 
+
+# iterative scaling: iterations, early stops and Steffensen acceleration ----
+is_fit = function(m) list(coef = num(coef(m, log = FALSE)), iter = m$iter,
+                          loglik = m$loglik, conv = m$conv)
+data(pudding)
+i_wins = data.frame(Winner = pudding$i, Loser = pudding$j)
+j_wins = data.frame(Winner = pudding$j, Loser = pudding$i)
+ties = data.frame(Winner = asplit(pudding[c("i", "j")], 1), Loser = rep(NA, 15))
+R_pud = as.rankings(rbind(i_wins, j_wins, ties), input = "orderings")
+w_pud = unlist(pudding[c("w_ij", "w_ji", "t_ij")])
+R_nas = as.rankings(nascar, input = "orderings", items = attr(nascar, "drivers"))
+R = matrix(c(1, 2, 0, 0, 4, 1, 2, 3, 2, 1, 1, 1, 1, 2, 3, 0, 2, 1, 1, 0, 1, 0, 3, 2),
+           nrow = 6, byrow = TRUE)
+colnames(R) = c("apple", "banana", "orange", "pear")
+fruits_bfgs = PlackettLuce(R, method = "BFGS", control = list(reltol = 1e-10))
+out$iterative_scaling = list(
+  fruits = is_fit(PlackettLuce(R)),
+  fruits_npseudo0 = is_fit(PlackettLuce(R, npseudo = 0)),
+  fruits_maxit3 = is_fit(suppressWarnings(PlackettLuce(R, maxit = 3))),
+  fruits_no_steffensen = is_fit(PlackettLuce(R, steffensen = 0)),
+  pudding_maxit7 = c(is_fit(suppressWarnings(PlackettLuce(R_pud, weights = w_pud,
+                                                          npseudo = 0, maxit = 7))),
+                     list(se = num(summary(suppressWarnings(
+                       PlackettLuce(R_pud, weights = w_pud, npseudo = 0,
+                                    maxit = 7)))$coefficients[, 2]))),
+  pudding = is_fit(PlackettLuce(R_pud, weights = w_pud, npseudo = 0)),
+  nascar = is_fit(PlackettLuce(R_nas)),
+  fruits_bfgs = list(coef = num(coef(fruits_bfgs, log = FALSE)),
+                     loglik = fruits_bfgs$loglik)
+)
+
 writeLines(toJSON(out, digits = NA, auto_unbox = TRUE, na = "null", pretty = TRUE),
            "tests/fixtures/r_reference.json")
 cat("PlackettLuce", as.character(packageVersion("PlackettLuce")), "\n")

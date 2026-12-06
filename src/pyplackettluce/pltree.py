@@ -775,8 +775,12 @@ class PLTree:
                 LL += objective(np.exp(X @ m.coefficients.to_numpy()), ords,
                                 np.ones(len(ords)))
                 continue
-            fit = PlackettLuce(sub, start=m.coef(log=False), maxit=0, na_action="omit",
-                               npseudo=self.npseudo)
+            # coefficients fixed to get the log-likelihood; suppress the
+            # warning due to fixing maxit, as R does
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                fit = PlackettLuce(sub, start=m.coef(log=False), maxit=0, na_action="omit",
+                                   npseudo=self.npseudo)
             LL += fit.loglik
         return -2 * LL + 2 * ll.df
 
