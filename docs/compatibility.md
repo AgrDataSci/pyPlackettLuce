@@ -41,7 +41,7 @@ pyPlackettLuce is a native Python port. It needs no R at run time. R is used onl
 
 `method` works as in R.
 
-- **Iterative scaling** (the default) follows R step by step from R's starting values (PageRank worths, tie parameters at 0.1), with Steffensen acceleration and the same stopping rule. Estimates agree to 1e-12 and iteration counts match, also when `maxit` stops early. In one known case, the pudding data run to convergence, R stops one iteration later because its stopping statistic rounds to between 1e-7 and 2e-7 at iteration 10 where Python's is 2.4e-8. The path to that point is identical and the estimates differ by 2e-10.
+- **Iterative scaling** (the default) follows R step by step from R's starting values (PageRank worths, tie parameters at 0.1), with Steffensen acceleration and the same stopping rule. Estimates after a given number of iterations agree to 1e-12, so a fit stopped by `maxit` equals R's. Iteration counts to convergence match on the fruits and nascar data. When the stopping statistic sits close to `epsilon` in the last Steffensen steps, rounding decides the iteration at which it falls below, and the count can differ by one or two from R and between machines. Fitting the pudding data to convergence takes 11 iterations in R and 9 or 10 in Python, with estimates 2e-10 apart.
 - **BFGS** and **L-BFGS** use scipy instead of `optim()` and lbfgs. They reach the same optimum, within the optimiser tolerance, but the iteration counts and the last digits differ from R. `control` passes options to scipy.
 - With a normal prior the default switches to BFGS, and asking for iterative scaling is an error, as in R.
 

@@ -78,7 +78,7 @@ Not ported yet: adherence (`gamma`, `adherence`), normal priors inside trees and
 ## How it differs from R
 
 - `pladmm` and trees with a `worth` formula run the same ADMM steps as R and give the same estimates and iteration counts, many times faster. Worth formulas take main effects of columns, as `~ acetic + gluconic`, with treatment or sum contrasts.
-- `method` works as in R. Iterative scaling, the default, follows R step by step from R's starting values, with Steffensen acceleration, so estimates and iteration counts match R, also when `maxit` stops it early. BFGS and L-BFGS use scipy instead of optim and lbfgs and reach the same optimum. With a normal prior the default switches to BFGS, as in R.
+- `method` works as in R. Iterative scaling, the default, follows R step by step from R's starting values, with Steffensen acceleration, so estimates match R, also when `maxit` stops it early, and so do iteration counts unless rounding decides the last step. BFGS and L-BFGS use scipy instead of optim and lbfgs and reach the same optimum. With a normal prior the default switches to BFGS, as in R.
 - Random draws (`simulate`) use NumPy, so they differ from R for the same seed.
 - Plots use matplotlib instead of base R graphics.
 
