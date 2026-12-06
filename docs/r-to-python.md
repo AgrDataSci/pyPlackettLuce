@@ -16,6 +16,9 @@ names with the same change (`na.action` becomes `na_action`).
 | `read.soc()`, `read.soi()`, `read.toc()`, `read.toi()` | `read_soc()`, `read_soi()`, `read_toc()`, `read_toi()` |
 | `PlackettLuce(R, npseudo, normal, weights, start)` | `PlackettLuce(R, npseudo=, normal=, weights=, start=)` |
 | `PlackettLuce(R, method = "BFGS", control = list(reltol = 1e-10))` | `PlackettLuce(R, method="BFGS", control={"gtol": 1e-10})`, with scipy options |
+| `PlackettLuce(R, adherence = a)` | `PlackettLuce(R, adherence=a)`, one value per ranker |
+| `PlackettLuce(G, gamma = list(shape = 10, rate = 10))`, `gamma = TRUE` | `PlackettLuce(G, gamma={"shape": 10, "rate": 10})`, `gamma=True`; estimates in `mod.adherence` |
+| `vcov(mod, type = "observed")` | `vcov(mod, type="observed")` |
 | `coef()`, `vcov()`, `summary()`, `itempar()` | the same, as functions or methods |
 | `logLik()`, `deviance()`, `AIC()` | the same |
 | `qvcalc(mod)` | `qvcalc(mod)`, with `.qvframe` and `.summary()` |

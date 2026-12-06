@@ -67,18 +67,19 @@ The vignette in [docs/overview.md](docs/overview.md) runs every example of the R
 |---|---|
 | Rankings | `as_rankings`, `rankings`, `group`, `aggregate`, `freq`, `rbind`, `as_grouped_rankings`, `as_aggregated_rankings`, `choices`, `complete`, `decode`, `adjacency`, `connectivity`, `is_na`, `na_omit` |
 | PrefLib | `read_soc`, `read_soi`, `read_toc`, `read_toi` |
-| Models | `PlackettLuce` with ties, weights, pseudo-rankings, normal priors and starting values |
+| Models | `PlackettLuce` with ties, weights, pseudo-rankings, normal priors, starting values, and fixed or estimated adherence (`adherence`, `gamma`) |
 | Summaries | `coef`, `vcov`, `summary`, `itempar`, `logLik`, `deviance`, `AIC`, `qvcalc`, `fitted`, `simulate`, `estfun` |
 | Item covariates | `pladmm`, a linear predictor for log-worth fitted by ADMM, with `coef`, `vcov`, `summary`, `itempar`, `predict`, `fitted`, `estfun`, `anova`, `logLik`, `AIC` |
 | Trees | `pltree`, with or without a `worth` formula, `plfit`, `predict`, `coef`, `itempar`, `vcov`, `AIC` on new data, `fitted`, `nodeids`, `plot` |
 | Data | `beans`, `nascar`, `pudding`, `salad`, and the PrefLib example files |
 
-Not ported yet: adherence (`gamma`, `adherence`), normal priors inside trees and the ordinal tests of `mob_control(ordinal = )` other than the default. They raise `NotImplementedError`.
+Not ported yet: normal priors inside trees and the ordinal tests of `mob_control(ordinal = )` other than the default. They raise `NotImplementedError`.
 
 ## How it differs from R
 
 - `pladmm` and trees with a `worth` formula run the same ADMM steps as R and give the same estimates and iteration counts, many times faster. Worth formulas take main effects of columns, as `~ acetic + gluconic`, with treatment or sum contrasts.
 - `method` works as in R. Iterative scaling, the default, follows R step by step from R's starting values, with Steffensen acceleration, so estimates match R, also when `maxit` stops it early, and so do iteration counts unless rounding decides the last step. BFGS and L-BFGS use scipy instead of optim and lbfgs and reach the same optimum. With a normal prior the default switches to BFGS, as in R.
+- With a gamma prior on adherence, Python reaches the posterior mode more closely than R, whose `optim()` steps stop early. `fitted()` uses the model's tie probabilities with adherence, where R does not (see [docs/compatibility.md](docs/compatibility.md)).
 - Random draws (`simulate`) use NumPy, so they differ from R for the same seed.
 - Plots use matplotlib instead of base R graphics.
 

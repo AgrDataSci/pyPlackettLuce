@@ -482,6 +482,101 @@ out$iterative_scaling = list(
                      loglik = fruits_bfgs$loglik)
 )
 
+
+# adherence: test-adherence, test-ties, test-estfun, test-vcov, test-pltree -
+adh_fit = function(m) list(coef = num(coef(m, log = FALSE)), loglik = m$loglik,
+                           null_loglik = m$null.loglik, logposterior = m$logposterior,
+                           adherence = if (!is.null(m$adherence)) num(m$adherence),
+                           ranker = if (!is.null(m$ranker)) num(m$ranker),
+                           iter = m$iter, conv = m$conv, df_residual = m$df.residual,
+                           rank = m$rank)
+Rt = as.rankings(matrix(c(1, 2, 3, 0, 0, 1, 2, 3, 2, 1, 0, 3, 1, 2, 3, 0, 2, 0, 1, 3,
+                          1, 0, 3, 2, 1, 2, 0, 0, 0, 1, 2, 0), nrow = 8, byrow = TRUE,
+                        dimnames = list(NULL, c("apple", "banana", "orange", "pear"))))
+Rf = as.rankings(matrix(c(1, 2, 0, 0, 4, 1, 2, 3, 2, 1, 1, 1, 1, 2, 3, 0, 2, 1, 1, 0,
+                          1, 0, 3, 2), nrow = 6, byrow = TRUE,
+                        dimnames = list(NULL, c("apple", "banana", "orange", "pear"))))
+adh8 = seq(0.75, 1.25, length.out = 8)
+alpha8 = seq(0.25, 0.75, length.out = 4)
+mu8 = log(alpha8)
+sigma8 = diag(1000000, 4)
+fixed0 = PlackettLuce(rankings = Rt, npseudo = 0, maxit = 0, adherence = adh8, start = alpha8,
+                      normal = list(mu = mu8, Sigma = sigma8))
+fixed1 = PlackettLuce(rankings = Rt, npseudo = 0, adherence = adh8, start = alpha8,
+                      normal = list(mu = mu8, Sigma = sigma8))
+g10 = PlackettLuce(rankings = Rt, npseudo = 0, gamma = list(shape = 10, rate = 10))
+g10G = PlackettLuce(group(Rt, seq(nrow(Rt))), npseudo = 0, gamma = list(shape = 10, rate = 10))
+g100p = PlackettLuce(rankings = Rt, gamma = list(shape = 100, rate = 100))
+gTRUE = PlackettLuce(rankings = Rt, gamma = TRUE)
+w6 = c(3, 2, 5, 4, 3, 7)
+gw = suppressWarnings(PlackettLuce(Rf, npseudo = 0, method = "BFGS", weights = w6,
+                                   gamma = list(shape = 10, rate = 10)))
+gwG = suppressWarnings(PlackettLuce(group(Rf[rep(seq(6), w6), ], index = rep(seq(6), w6)),
+                                    npseudo = 0, method = "BFGS",
+                                    gamma = list(shape = 10, rate = 10)))
+R2t = as.rankings(matrix(c(1, 2, 0, 0, 4, 1, 2, 3, 2, 1, 1, 0, 1, 2, 3, 0, 2, 1, 3, 0,
+                           1, 0, 3, 2, 1, 1, 1, 1), nrow = 7, byrow = TRUE,
+                         dimnames = list(NULL, c("apple", "banana", "orange", "pear"))))
+gties = PlackettLuce(rankings = R2t, npseudo = 0, gamma = list(shape = 100, rate = 100))
+adh6 = seq(0.75, 1.25, length.out = 6)
+est_fixed = PlackettLuce(rankings = Rf, npseudo = 0, adherence = adh6,
+                         start = c(alpha8, seq(0.5, 1.5, length.out = 2)))
+est_fixed_w = PlackettLuce(rankings = Rf, npseudo = 0, weights = c(2, 7, 3, 4, 10, 5),
+                           adherence = adh6, start = c(alpha8, seq(0.5, 1.5, length.out = 2)))
+vc_fixed = PlackettLuce(rankings = Rf, npseudo = 0, method = "BFGS", adherence = adh6)
+vc_g = PlackettLuce(rankings = Rf, npseudo = 0, method = "BFGS",
+                    gamma = list(shape = 100, rate = 100))
+vc_g50 = PlackettLuce(rankings = Rf, npseudo = 0, method = "BFGS", weights = rep(50, 6),
+                      gamma = list(shape = 100, rate = 100))
+prior4 = list(mu = c(-0.05, -0.05, -2, -3),
+              Sigma = matrix(c(1, 0.5, 0.1, -0.5, 0.5, 1.1, 0.1, 0.1, 0.1, 0.1, 1.2, 0.2,
+                               -0.5, 0.1, 0.2, 1.3), 4, 4, byrow = TRUE))
+Gv = group(Rf, index = c(1, 2, 3, 3, 4, 4))
+vc_both = PlackettLuce(rankings = Gv, npseudo = 0, method = "BFGS", normal = prior4,
+                       gamma = list(shape = 100, rate = 100))
+vc_gG = PlackettLuce(rankings = Gv, npseudo = 0, method = "BFGS",
+                     gamma = list(shape = 100, rate = 100))
+vcs = function(m) list(expected = mat(vcov(m)), observed = mat(vcov(m, type = "observed")),
+                       expected_ref2 = mat(vcov(m, ref = 2)),
+                       expected_refnull = mat(vcov(m, ref = NULL)))
+out$adherence = list(
+  fixed0 = adh_fit(fixed0), fixed1 = adh_fit(fixed1),
+  g10 = c(adh_fit(g10), list(vcov = vcs(g10), se = num(summary(g10)$coefficients[, 2]))),
+  g10G = adh_fit(g10G), g100p = c(adh_fit(g100p), list(vcov = vcs(g100p))),
+  gTRUE = adh_fit(gTRUE), gw = adh_fit(gw), gwG = adh_fit(gwG),
+  gties = c(adh_fit(gties), list(vcov = vcs(gties))),
+  est_fixed = c(adh_fit(est_fixed), list(estfun = mat(estfun(est_fixed, ref = NULL)),
+                                         estfun_ref1 = mat(estfun(est_fixed)))),
+  est_fixed_w = c(adh_fit(est_fixed_w), list(estfun = mat(estfun(est_fixed_w, ref = NULL)))),
+  vc_fixed = c(adh_fit(vc_fixed), list(vcov = vcs(vc_fixed))),
+  vc_g = c(adh_fit(vc_g), list(vcov = vcs(vc_g))),
+  vc_g50 = c(adh_fit(vc_g50), list(vcov = vcs(vc_g50))),
+  vc_both = c(adh_fit(vc_both), list(vcov = vcs(vc_both))),
+  vc_gG = c(adh_fit(vc_gG), list(vcov = vcs(vc_gG)))
+)
+# beans: fixed adherence for grouped and ungrouped rankings, and a tree
+bb = beans
+bb$middle = complete(bb[c("best", "worst")], items = c("A", "B", "C"))
+o3 = decode(bb[c("best", "middle", "worst")],
+            items = bb[c("variety_a", "variety_b", "variety_c")], code = c("A", "B", "C"))
+oc = unlist(bb[c("var_a", "var_b", "var_c")])
+tv = unlist(bb[c("variety_a", "variety_b", "variety_c")])
+o2 = data.frame(Winner = ifelse(oc == "Worse", "Local", tv),
+                Loser = ifelse(oc == "Worse", tv, "Local"), stringsAsFactors = FALSE,
+                row.names = NULL)
+Rb = rbind(as.rankings(o3, input = "ordering"), as.rankings(o2, input = "ordering"))
+Gbe = group(Rb, rep(seq_len(nrow(bb)), 4))
+ra = seq(0.75, 1.25, length.out = nrow(bb))
+b_fixed = PlackettLuce(Gbe, adherence = ra)
+bb$G = Gbe
+tree_g = pltree(G ~ season, data = bb, alpha = 0.05, gamma = list(shape = 10, rate = 10))
+out$adherence$beans_fixed = adh_fit(b_fixed)
+out$adherence$beans_tree = list(coef = mat(coef(tree_g, log = TRUE)),
+                                nodeids = nodeids(tree_g, terminal = TRUE),
+                                loglik = as.numeric(logLik(tree_g)),
+                                objfun = -as.numeric(logLik(tree_g)),
+                                node = as.numeric(predict(tree_g, type = "node")))
+
 writeLines(toJSON(out, digits = NA, auto_unbox = TRUE, na = "null", pretty = TRUE),
            "tests/fixtures/r_reference.json")
 cat("PlackettLuce", as.character(packageVersion("PlackettLuce")), "\n")

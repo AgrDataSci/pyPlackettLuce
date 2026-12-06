@@ -119,8 +119,9 @@ def test_single_node_tree(beans_data, ref):
     assert AIC(tree, newdata=d) == pytest.approx(AIC(tree), rel=1e-7)
 
 
-def test_adherence_is_not_ported(beans_data):
+def test_fixed_adherence_is_refused_in_trees(beans_data):
+    # estimated adherence in trees is tested in test_adherence.py
     b, R, G = beans_data
     d = b.assign(G=list(G))
-    with pytest.raises(NotImplementedError):
-        pltree("G ~ season", data=d, gamma={"shape": 10, "rate": 10})
+    with pytest.raises(ValueError, match="adherence can not be fixed"):
+        pltree("G ~ season", data=d, adherence=np.ones(len(G)))

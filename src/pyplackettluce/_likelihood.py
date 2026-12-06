@@ -42,6 +42,16 @@ def esp_loo(x, d):
     return P[n, :, d], L
 
 
+def _bincount(idx, weights, n):
+    """np.bincount that keeps complex weights (for complex-step
+    derivatives)."""
+    weights = np.asarray(weights)
+    if np.iscomplexobj(weights):
+        return (np.bincount(idx, weights=weights.real, minlength=n)
+                + 1j * np.bincount(idx, weights=weights.imag, minlength=n))
+    return np.bincount(idx, weights=weights, minlength=n)
+
+
 def set_terms(L, ld, tie_orders):
     """log Z and expectations for choice sets of one size.
 
@@ -120,9 +130,11 @@ class Design:
         self.sets = sets
         self.set_size = np.array([len(s) for s in sets], dtype=np.int64)
 
-    def data(self, weights=None, npseudo=0.0, tie_orders=None):
-        """Sufficient statistics for given ranking weights."""
-        return FitData(self, weights, npseudo, tie_orders)
+    def data(self, weights=None, npseudo=0.0, tie_orders=None, adherence=None, ranker=None):
+        """Sufficient statistics for given ranking weights, and optionally
+        an adherence per ranker (``ranker`` gives the ranker of each
+        ranking, 0-based)."""
+        return FitData(self, weights, npseudo, tie_orders, adherence, ranker)
 
 
 class FitData:
@@ -133,7 +145,7 @@ class FitData:
     parameters.
     """
 
-    def __init__(self, design, weights, npseudo, tie_orders):
+    def __init__(self, design, weights, npseudo, tie_orders, adherence=None, ranker=None):
         self.design = design
         N = design.n_items
         w = np.ones(design.n_rankings) if weights is None else np.asarray(weights, dtype=float)
@@ -157,43 +169,140 @@ class FitData:
         C = np.zeros(T)
         for d, j in tpos.items():
             C[j] = cw[size == d].sum()
-        W = np.bincount(design.choice_set, weights=cw, minlength=len(design.sets))
-        groups = {}
-        for s, (alt, wt) in enumerate(zip(design.sets, W)):
-            if wt > 0:
-                groups.setdefault(len(alt), ([], []))
-                groups[len(alt)][0].append(alt)
-                groups[len(alt)][1].append(wt)
-        self.groups = [(np.array(a), np.array(b)) for a, b in groups.values()]
+        self.adherence = None
+        if adherence is None:
+            W = np.bincount(design.choice_set, weights=cw, minlength=len(design.sets))
+            groups = {}
+            for s, (alt, wt) in enumerate(zip(design.sets, W)):
+                if wt > 0:
+                    groups.setdefault(len(alt), ([], []))
+                    groups[len(alt)][0].append(alt)
+                    groups[len(alt)][1].append(wt)
+            self.groups = [(np.array(a), np.array(b), None) for a, b in groups.values()]
+        else:
+            # adherence: sets are merged within a ranker only, as in R
+            self.ranker = np.asarray(ranker, dtype=np.int64)
+            self.n_rankers = len(adherence)
+            self.adherence = np.asarray(adherence, dtype=float)
+            r_choice = self.ranker[design.choice_rank]
+            keys = {}
+            gw, gset, grk = [], [], []
+            for c in np.flatnonzero(active):
+                key = (design.choice_set[c], r_choice[c])
+                if key not in keys:
+                    keys[key] = len(gw)
+                    gw.append(0.0)
+                    gset.append(key[0])
+                    grk.append(key[1])
+                gw[keys[key]] += cw[c]
+            groups = {}
+            for sid, wt, rk in zip(gset, gw, grk):
+                alt = design.sets[sid]
+                g = groups.setdefault(len(alt), ([], [], []))
+                g[0].append(alt)
+                g[1].append(wt)
+                g[2].append(rk)
+            self.groups = [(np.array(a), np.array(b), np.array(c)) for a, b, c in groups.values()]
+            # chosen items: weight / size and ranker, for B and the
+            # adherence score
+            self.ch_item = design.chosen
+            self.ch_wos = per_item
+            self.ch_ranker = r_choice[design.chosen_choice]
+            B = np.bincount(design.chosen, weights=per_item * self.adherence[self.ch_ranker],
+                            minlength=N)
         if self.npseudo > 0:
             ghost = N
             B = np.append(B + self.npseudo, N * self.npseudo)
             pairs = np.array([[i, ghost] for i in range(N)])
-            self.groups.append((pairs, np.full(N, 2 * self.npseudo)))
+            self.groups.append((pairs, np.full(N, 2 * self.npseudo), None))
         self.B = B
         self.C = C
         self.n_choices = cw[active].sum()
 
     # -- likelihood --------------------------------------------------------
     def loglik_grad(self, theta):
+        if self.adherence is not None:
+            return self.loglik_grad_adherence(theta, self.adherence)[:2]
         M = self.M
         lam, ld = theta[:M], theta[M:]
         ll = self.B @ lam + self.C @ ld
         grad = np.concatenate([self.B, self.C]).astype(theta.dtype)
-        for idx, w in self.groups:
+        for idx, w, _ in self.groups:
             logZ, EA, EB = set_terms(lam[idx], ld, self.tie_orders)
             ll = ll - w @ logZ
             vals = -(w[:, None] * EA)
-            if np.iscomplexobj(vals):
-                grad[:M] += np.bincount(idx.ravel(), weights=vals.real.ravel(), minlength=M) + \
-                    1j * np.bincount(idx.ravel(), weights=vals.imag.ravel(), minlength=M)
-            else:
-                grad[:M] += np.bincount(idx.ravel(), weights=vals.ravel(), minlength=M)
+            grad[:M] += _bincount(idx.ravel(), vals.ravel(), M)
             grad[M:] -= w @ EB
         return ll, grad
 
+    def loglik_grad_adherence(self, theta, adherence):
+        """Log-likelihood and its gradient with an adherence per ranker:
+        each worth enters as alpha ** a, a set of k tied items as
+        (prod alpha) ** (a / k). Returns the log-likelihood, the gradient
+        for theta and the gradient for the log-adherence of each ranker."""
+        M = self.M
+        lam, ld = theta[:M], theta[M:]
+        a = adherence
+        dtype = np.result_type(theta.dtype, np.asarray(a).dtype)
+        wa = self.ch_wos * a[self.ch_ranker]
+        B = _bincount(self.ch_item, wa, self.N)
+        if self.npseudo > 0:
+            B = np.append(B + self.npseudo, self.N * self.npseudo)
+        ll = B @ lam + self.C @ ld
+        grad = np.concatenate([B, self.C]).astype(dtype)
+        # Z_r: weighted mean log-worth of the chosen sets of each ranker
+        Zr = _bincount(self.ch_ranker, self.ch_wos * lam[self.ch_item], self.n_rankers)
+        gu = Zr.astype(dtype)
+        for idx, w, rk in self.groups:
+            ag = np.ones(len(w)) if rk is None else a[rk]
+            L = ag[:, None] * lam[idx]
+            logZ, EA, EB = set_terms(L, ld, self.tie_orders)
+            ll = ll - w @ logZ
+            vals = -(w[:, None] * ag[:, None] * EA)
+            grad[:M] += _bincount(idx.ravel(), vals.ravel(), M)
+            grad[M:] -= w @ EB
+            if rk is not None:
+                gu = gu - _bincount(rk, w * np.sum(lam[idx] * EA, axis=1), self.n_rankers)
+        return ll, grad, gu * a
+
     def loglik(self, theta):
         return self.loglik_grad(theta)[0]
+
+    def ranker_scores(self, theta, adherence):
+        """Gradient of each ranker's log-likelihood with respect to the
+        log-worths (rankers x items), for the expected information."""
+        M = self.M
+        lam, ld = theta[:M], theta[M:]
+        a = adherence
+        S = np.zeros((self.n_rankers, M))
+        np.add.at(S, (self.ch_ranker, self.ch_item), self.ch_wos * a[self.ch_ranker])
+        for idx, w, rk in self.groups:
+            if rk is None:
+                continue
+            ag = a[rk]
+            _, EA, _ = set_terms(ag[:, None] * lam[idx], ld, self.tie_orders)
+            np.add.at(S, (np.repeat(rk, idx.shape[1]), idx.ravel()),
+                      -(w * ag)[:, None].repeat(idx.shape[1], 1).ravel() * EA.ravel())
+        return S
+
+    def adherence_information(self, theta, adherence, h=1e-30):
+        """Second derivatives involving log-adherence by complex steps:
+        the Hessian for theta, the cross derivatives (rankers x theta) and
+        the diagonal for log-adherence, which is separable by ranker."""
+        p = len(theta)
+        a = np.asarray(adherence, float)
+        Htt = np.zeros((p, p))
+        Hut = np.zeros((self.n_rankers, p))
+        base = np.asarray(theta, dtype=complex)
+        for j in range(p):
+            t = base.copy()
+            t[j] += 1j * h
+            _, g, gu = self.loglik_grad_adherence(t, a)
+            Htt[:, j] = g.imag / h
+            Hut[:, j] = gu.imag / h
+        _, _, gu = self.loglik_grad_adherence(base, a * np.exp(1j * h))
+        Huu = gu.imag / h
+        return 0.5 * (Htt + Htt.T), Hut, Huu
 
     def hessian(self, theta, h=1e-30):
         """Exact Hessian by complex-step differentiation of the gradient."""
@@ -220,6 +329,8 @@ class FitData:
         nr = d.n_rankings
         A = np.zeros((nr, N))
         size = d.choice_size
+        if self.adherence is not None:
+            return self._estfun_adherence(theta)
         np.add.at(A, (d.choice_rank[d.chosen_choice], d.chosen), 1.0 / size[d.chosen_choice])
         B = np.zeros((nr, T))
         tpos = {k: j for j, k in enumerate(self.tie_orders)}
@@ -243,6 +354,37 @@ class FitData:
             i = d.choice_rank[c]
             A[i, d.sets[s]] -= EA_set[s]
             B[i] -= EB_set[s]
+        w = self.weights[:, None]
+        return np.hstack([A * w, B * w])
+
+    def _estfun_adherence(self, theta):
+        """Score contributions per ranking with adherence: the log-worths
+        of a ranking enter multiplied by its ranker's adherence."""
+        d = self.design
+        N, M, T = self.N, self.M, self.T
+        lam, ld = theta[:M], theta[M:]
+        nr = d.n_rankings
+        a_rank = self.adherence[self.ranker]
+        size = d.choice_size
+        A = np.zeros((nr, N))
+        np.add.at(A, (d.choice_rank[d.chosen_choice], d.chosen),
+                  a_rank[d.choice_rank[d.chosen_choice]] / size[d.chosen_choice])
+        B = np.zeros((nr, T))
+        tpos = {k: j for j, k in enumerate(self.tie_orders)}
+        for c, s_ in enumerate(size):
+            if s_ > 1 and s_ in tpos:
+                B[d.choice_rank[c], tpos[s_]] += 1.0
+        by_size = {}
+        for c in range(len(d.choice_rank)):
+            by_size.setdefault(len(d.sets[d.choice_set[c]]), []).append(c)
+        for n, cs in by_size.items():
+            cs = np.array(cs)
+            idx = np.array([d.sets[d.choice_set[c]] for c in cs])
+            ac = a_rank[d.choice_rank[cs]]
+            _, EA, EB = set_terms(ac[:, None] * lam[idx], ld, self.tie_orders)
+            np.add.at(A, (np.repeat(d.choice_rank[cs], n), idx.ravel()),
+                      -(ac[:, None] * EA).ravel())
+            np.add.at(B, d.choice_rank[cs], -EB)
         w = self.weights[:, None]
         return np.hstack([A * w, B * w])
 
