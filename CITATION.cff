@@ -4,6 +4,7 @@ title: "pyPlackettLuce: Plackett-Luce models for rankings in Python"
 version: 0.4.5.0
 license: GPL-3.0-only
 repository-code: "https://github.com/AgrDataSci/pyPlackettLuce"
+doi: "10.5281/zenodo.25199531"
 authors:
   - family-names: de Sousa
     given-names: Kauê
