@@ -8,6 +8,7 @@ authors:
   - family-names: de Sousa
     given-names: Kauê
     orcid: "https://orcid.org/0000-0002-7571-7845"
+    affiliation: "Bioversity International"
 keywords: [rankings, Plackett-Luce, tricot, maniva, Python]
 references:
   - type: article
