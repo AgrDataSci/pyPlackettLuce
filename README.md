@@ -1,6 +1,7 @@
 # pyPlackettLuce
 
 <!-- badges: start -->
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25199531.svg)](https://doi.org/10.5281/zenodo.25199531)
 [![tests](https://github.com/AgrDataSci/pyPlackettLuce/actions/workflows/tests.yml/badge.svg)](https://github.com/AgrDataSci/pyPlackettLuce/actions/workflows/tests.yml)
 [![Project Status: WIP](https://www.repostatus.org/badges/latest/wip.svg)](https://www.repostatus.org/#wip)
 [![Lifecycle: experimental](https://img.shields.io/badge/lifecycle-experimental-orange.svg)](https://lifecycle.r-lib.org/articles/stages.html#experimental)
@@ -18,6 +19,10 @@ The model, the methods and the original code are the work of **Heather Turner, I
 > Turner, H. L., van Etten, J., Firth, D. and Kosmidis, I. (2020). Modelling rankings in R: the PlackettLuce package. *Computational Statistics*, 35, 1027-1057. <https://doi.org/10.1007/s00180-020-00959-3>
 
 pyPlackettLuce is part of the analysis layer of [maniva](https://github.com/AgrDataSci/maniva), an open commons for agricultural research. It lets people and AI agents that cannot run R analyse tricot data in Python.
+
+Cite this port as
+
+> de Sousa, K. (2026). pyPlackettLuce. Plackett-Luce models for rankings in Python. Version 0.4.5.0. Zenodo. <https://doi.org/10.5281/zenodo.25199531>
 
 ## Install
 
