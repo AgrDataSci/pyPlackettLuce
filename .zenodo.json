@@ -1,0 +1,50 @@
+{
+  "title": "pyPlackettLuce. Plackett-Luce models for rankings in Python",
+  "upload_type": "software",
+  "version": "0.4.5.0",
+  "description": "<p>A Python port of the R package PlackettLuce 0.4.5 by Heather Turner, Ioannis Kosmidis, David Firth and Jacob van Etten. It mirrors the functions, arguments, defaults and results of the R package and is tested against values computed in R. Known differences are listed in docs/compatibility.md and R counterparts in docs/r-to-python.md. Please cite the R package, which this software ports, together with this software.</p><p>Part of the analysis layer of maniva, an open commons for agricultural research (<a href=\"https://doi.org/10.5281/zenodo.24011051\">10.5281/zenodo.24011051</a>), for people and AI assistants that cannot run R. Repository: <a href=\"https://github.com/AgrDataSci/pyPlackettLuce\">github.com/AgrDataSci/pyPlackettLuce</a>.</p>",
+  "creators": [
+    {
+      "name": "de Sousa, Kauê",
+      "affiliation": "Bioversity International",
+      "orcid": "0000-0002-7571-7845"
+    }
+  ],
+  "license": "gpl-3.0-only",
+  "access_right": "open",
+  "language": "eng",
+  "keywords": [
+    "rankings",
+    "Plackett-Luce",
+    "tricot",
+    "maniva",
+    "Python"
+  ],
+  "notes": "Funding: CGIAR Digital Transformation Accelerator, package AI Phenotyping Recommender for Late-Stage Breeding (Alliance_DTA_02PhenoRecommender), Deliverable 4.",
+  "related_identifiers": [
+    {
+      "identifier": "https://github.com/AgrDataSci/pyPlackettLuce",
+      "relation": "isSupplementTo",
+      "scheme": "url",
+      "resource_type": "software"
+    },
+    {
+      "identifier": "10.5281/zenodo.24011051",
+      "relation": "isPartOf",
+      "scheme": "doi",
+      "resource_type": "software"
+    },
+    {
+      "identifier": "10.1007/s00180-020-00959-3",
+      "relation": "isDerivedFrom",
+      "scheme": "doi",
+      "resource_type": "publication-article"
+    },
+    {
+      "identifier": "https://CRAN.R-project.org/package=PlackettLuce",
+      "relation": "isDerivedFrom",
+      "scheme": "url",
+      "resource_type": "software"
+    }
+  ]
+}
