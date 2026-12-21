@@ -100,3 +100,5 @@ pytest
 ## Licence
 
 GPL-3, as the R package PlackettLuce from which this code derives.
+
+
