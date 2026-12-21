@@ -1,7 +1,7 @@
 {
   "title": "pyPlackettLuce. Plackett-Luce models for rankings in Python",
   "upload_type": "software",
-  "version": "0.4.5.0",
+  "version": "0.4.5.1",
   "description": "<p>A Python port of the R package PlackettLuce 0.4.5 by Heather Turner, Ioannis Kosmidis, David Firth and Jacob van Etten. It mirrors the functions, arguments, defaults and results of the R package and is tested against values computed in R. Known differences are listed in docs/compatibility.md and R counterparts in docs/r-to-python.md. Please cite the R package, which this software ports, together with this software.</p><p>Part of the analysis layer of maniva, an open commons for agricultural research (<a href=\"https://doi.org/10.5281/zenodo.24011051\">10.5281/zenodo.24011051</a>), for people and AI assistants that cannot run R. Repository: <a href=\"https://github.com/AgrDataSci/pyPlackettLuce\">github.com/AgrDataSci/pyPlackettLuce</a>.</p>",
   "creators": [
     {

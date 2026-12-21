@@ -29,6 +29,7 @@ names with the same change (`na.action` becomes `na_action`).
 | `anova(res)`, `anova(res0, res1)` | `anova(res)`, `anova(res0, res1)` |
 | `pltree(G ~ x, data)` | `pltree("G ~ x", data)` with `data["G"] = list(G)` |
 | `pltree(G ~ ., worth = ~ x, data = list(groups, features))` | `pltree("G ~ .", worth="~ x", data=[groups.assign(G=list(G)), features])` |
+| `pltree(G ~ x, data, parm = c("A", "B"), ref = "C")` | `pltree("G ~ x", data, parm=["A", "B"], ref="C")`, or 1-based positions as in R |
 | `predict(tree, type = "node")` | `predict(tree, type="node")` |
 | `nodeids(tree, terminal = TRUE)` | `tree.nodeids(terminal=True)` |
 | `tree[[i]]$node$info$object` | `tree.model(i)` |

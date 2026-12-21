@@ -22,7 +22,7 @@ pyPlackettLuce is part of the analysis layer of [maniva](https://github.com/AgrD
 
 Cite this port as
 
-> de Sousa, K. (2026). pyPlackettLuce. Plackett-Luce models for rankings in Python. Version 0.4.5.0. Zenodo. <https://doi.org/10.5281/zenodo.25199531>
+> de Sousa, K. (2026). pyPlackettLuce. Plackett-Luce models for rankings in Python. Version 0.4.5.1. Zenodo. <https://doi.org/10.5281/zenodo.25199531>
 
 ## Install
 
@@ -64,7 +64,7 @@ d = pd.DataFrame({"x": [1, 2, 3]}).assign(G=list(G))
 tree = pltree("G ~ x", data=d, minsize=1)
 ```
 
-The vignette in [docs/overview.md](docs/overview.md) runs every example of the R Overview vignette. [docs/r-to-python.md](docs/r-to-python.md) lists each R function with its Python counterpart. [docs/compatibility.md](docs/compatibility.md) gives the status of each function against R: verified, deliberately different or not ported.
+The vignette in [docs/overview.md](docs/overview.md) runs every example of the R Overview vignette. [docs/r-to-python.md](docs/r-to-python.md) lists each R function with its Python counterpart. [docs/compatibility.md](docs/compatibility.md) gives the status of each function against R: verified, deliberately different or not ported. Changes between releases are in [NEWS.md](NEWS.md).
 
 ## What is ported
 
