@@ -125,3 +125,46 @@ def test_fixed_adherence_is_refused_in_trees(beans_data):
     d = b.assign(G=list(G))
     with pytest.raises(ValueError, match="adherence can not be fixed"):
         pltree("G ~ season", data=d, adherence=np.ones(len(G)))
+
+
+# parm: instability tests on chosen parameters (mob_control(parm = ...)) ---
+
+def _parm_tree(d, **kw):
+    return pltree("G ~ season + year + maxTN", data=d, alpha=0.05, **kw)
+
+
+def _check_parm_tree(tree, r):
+    test = tree.info(1)["test"]
+    assert np.allclose(test.loc["statistic"].to_numpy(dtype=float), r["statistic"], rtol=1e-5)
+    assert np.allclose(test.loc["p.value"].to_numpy(dtype=float), r["p_value"], rtol=1e-5,
+                       atol=1e-10)
+    assert tree.nodeids(terminal=True) == r["nodeids"]
+    assert np.allclose(itempar(tree), r["itempar"], atol=1e-6)
+
+
+def test_parm_by_name_restricts_the_instability_tests(beans_data, ref):
+    b, R, G = beans_data
+    d = b.assign(G=list(G))
+    r = ref["pltree_parm"]
+    tree = _parm_tree(d, parm=["PM2 Don Rey", "SJC 730-79"], ref="Local")
+    _check_parm_tree(tree, r["by_name"])
+    # the tree over all parameters splits differently
+    full = _parm_tree(d, ref="Local")
+    _check_parm_tree(full, r["all"])
+    assert not np.allclose(tree.info(1)["test"].to_numpy(dtype=float),
+                           full.info(1)["test"].to_numpy(dtype=float))
+
+
+def test_parm_by_position(beans_data, ref):
+    b, R, G = beans_data
+    d = b.assign(G=list(G))
+    _check_parm_tree(_parm_tree(d, parm=[9, 10]), ref["pltree_parm"]["by_position"])
+
+
+def test_parm_refuses_the_reference_and_unknown_names(beans_data):
+    b, R, G = beans_data
+    d = b.assign(G=list(G))
+    with pytest.raises(ValueError):
+        _parm_tree(d, parm=["Local"], ref="Local")
+    with pytest.raises(ValueError):
+        _parm_tree(d, parm=["not a variety"])

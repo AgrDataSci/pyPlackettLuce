@@ -33,6 +33,7 @@ pyPlackettLuce is a native Python port. It needs no R at run time. R is used onl
 | `simulate()` | `simulate()` | Distributional check | NumPy draws, so not the same stream as R for one seed; a test recovers the parameters on average |
 | `pladmm()` and methods | `pladmm()` | Verified, 1e-10 | same steps, estimates and iteration counts as R |
 | `pltree()`, `plfit()` | `pltree()`, `plfit()` | Verified, splits exact, coefficients 1e-6 | score tests, `minsize`, `maxdepth`, `alpha`, binary and ordered splits |
+| `pltree(parm = )` | `pltree(parm=)` | Verified, test statistics and p-values 1e-5, splits exact | beans tree, by name with `ref` and by position; a name with no estimating function, such as the reference, is refused |
 | `pltree(worth = )` | `pltree(worth=)` | Verified, 1e-10 | including the Topmodel2007 tree |
 | `PlackettLuce(adherence = )` | `PlackettLuce(adherence=)` | Verified, 1e-12 | fixed adherence per ranker, also for grouped rankings and with weights; `estfun()` 1e-12 |
 | `PlackettLuce(gamma = )` | `PlackettLuce(gamma=)` | Verified, see Adherence | estimated adherence with a gamma prior, alone or with a normal prior |
