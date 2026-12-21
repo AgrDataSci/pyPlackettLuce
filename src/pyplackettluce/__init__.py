@@ -16,4 +16,4 @@ from .generics import (coef, vcov, summary, logLik, deviance, AIC, BIC, itempar,
                        qvcalc, fitted, simulate, estfun, predict, nobs, anova)
 from . import datasets
 
-__version__ = "0.4.5.0"
+__version__ = "0.4.5.1"

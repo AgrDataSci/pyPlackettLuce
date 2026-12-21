@@ -1,7 +1,7 @@
 cff-version: 1.2.0
 message: "If you use pyPlackettLuce, please cite the R package PlackettLuce, which it ports, and this software."
 title: "pyPlackettLuce: Plackett-Luce models for rankings in Python"
-version: 0.4.5.0
+version: 0.4.5.1
 license: GPL-3.0-only
 repository-code: "https://github.com/AgrDataSci/pyPlackettLuce"
 doi: "10.5281/zenodo.25199531"
