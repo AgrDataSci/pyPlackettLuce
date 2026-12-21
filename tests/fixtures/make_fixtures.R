@@ -577,6 +577,24 @@ out$adherence$beans_tree = list(coef = mat(coef(tree_g, log = TRUE)),
                                 objfun = -as.numeric(logLik(tree_g)),
                                 node = as.numeric(predict(tree_g, type = "node")))
 
+# pltree with parm: instability tests on chosen parameters --------------------
+# parm selects columns of the decorrelated estimating functions, by name
+# (items without the reference) or by position
+example("beans", package = "PlackettLuce", echo = FALSE)
+Gb = group(R, index = rep(seq_len(nrow(beans)), 4))
+parm_tree = function(tr) {
+  tst = partykit::info_node(tr[[1]]$node)$test
+  list(statistic = num(tst["statistic", ]), p_value = num(tst["p.value", ]),
+       nodeids = nodeids(tr, terminal = TRUE), itempar = mat(itempar(tr)),
+       loglik = as.numeric(logLik(tr)))
+}
+tp_name = pltree(Gb ~ season + year + maxTN, data = beans, alpha = 0.05,
+                 parm = c("PM2 Don Rey", "SJC 730-79"), ref = "Local")
+tp_pos = pltree(Gb ~ season + year + maxTN, data = beans, alpha = 0.05, parm = 9:10)
+tp_all = pltree(Gb ~ season + year + maxTN, data = beans, alpha = 0.05, ref = "Local")
+out$pltree_parm = list(by_name = parm_tree(tp_name), by_position = parm_tree(tp_pos),
+                       all = parm_tree(tp_all))
+
 writeLines(toJSON(out, digits = NA, auto_unbox = TRUE, na = "null", pretty = TRUE),
            "tests/fixtures/r_reference.json")
 cat("PlackettLuce", as.character(packageVersion("PlackettLuce")), "\n")

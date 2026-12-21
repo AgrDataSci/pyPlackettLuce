@@ -75,7 +75,7 @@ The vignette in [docs/overview.md](docs/overview.md) runs every example of the R
 | Models | `PlackettLuce` with ties, weights, pseudo-rankings, normal priors, starting values, and fixed or estimated adherence (`adherence`, `gamma`) |
 | Summaries | `coef`, `vcov`, `summary`, `itempar`, `logLik`, `deviance`, `AIC`, `qvcalc`, `fitted`, `simulate`, `estfun` |
 | Item covariates | `pladmm`, a linear predictor for log-worth fitted by ADMM, with `coef`, `vcov`, `summary`, `itempar`, `predict`, `fitted`, `estfun`, `anova`, `logLik`, `AIC` |
-| Trees | `pltree`, with or without a `worth` formula, `plfit`, `predict`, `coef`, `itempar`, `vcov`, `AIC` on new data, `fitted`, `nodeids`, `plot` |
+| Trees | `pltree`, with or without a `worth` formula, with instability tests on all parameters or on those named in `parm`, `plfit`, `predict`, `coef`, `itempar`, `vcov`, `AIC` on new data, `fitted`, `nodeids`, `plot` |
 | Data | `beans`, `nascar`, `pudding`, `salad`, and the PrefLib example files |
 
 Not ported yet: normal priors inside trees and the ordinal tests of `mob_control(ordinal = )` other than the default. They raise `NotImplementedError`.

@@ -308,6 +308,12 @@ def pltree(formula, data, worth=None, na_action="omit", cluster=None, ref=None,
         Reference item for the node coefficients. The first item by default.
     npseudo, normal :
         Passed to :func:`PlackettLuce` in each node.
+    parm : list of str or int, optional
+        Parameters whose instability is tested for a split, by name (items
+        other than ``ref``, or tie parameters such as ``"tie2"``) or by
+        1-based position in the estimating functions, as
+        ``mob_control(parm = )``. All parameters are still estimated in
+        every node. Names need an item model; with ``worth`` give positions.
     alpha, bonferroni, minsize, maxdepth, trim, ... :
         Control parameters, as in ``partykit::mob_control``.
     seed : int, optional
@@ -363,12 +369,36 @@ def pltree(formula, data, worth=None, na_action="omit", cluster=None, ref=None,
     mob = _MOB(G, Z, w, control, ref=1 if ref is None else ref, npseudo=npseudo,
                normal=normal, fit_args=kwargs)
     mob.worth = wspec
+    _check_parm(control["parm"], list(G.items), mob.ref, wspec is not None)
     tree = mob.run()
     out = PLTree(tree, G, Z, w, control, formula, lhs, zvars,
                  ref=1 if ref is None else ref, npseudo=npseudo, normal=normal,
                  fit_args=kwargs, na_rows=na_rows, seed=seed)
     out.worth = wspec
     return out
+
+
+def _check_parm(parm, items, ref, has_worth):
+    """Refuse a parm that names no estimated parameter, before the tree
+    grows: errors inside the instability tests only stop a node."""
+    if parm is None:
+        return
+    if isinstance(parm, (str, int, np.integer)):
+        parm = [parm]
+    names = None
+    if not has_worth:
+        drop = set(_ref_index(ref, items)) if ref is not None else set()
+        names = [it for i, it in enumerate(items) if i not in drop]
+    for p in parm:
+        if isinstance(p, str):
+            if has_worth:
+                raise NotImplementedError(
+                    "parm by name is not available with a worth formula; give positions")
+            if p not in names and not re.fullmatch(r"tie\d+", p):
+                raise ValueError(f"parm '{p}' is not a parameter of the node model "
+                                 "(the reference item has no estimating function)")
+        elif int(p) < 1:
+            raise ValueError("parm positions start at 1")
 
 
 class _MOB:
@@ -402,6 +432,40 @@ class _MOB:
                          ref=self.ref, estfun=estfun)
 
     # -- parameter instability tests ---------------------------------------
+    def _names(self, mod):
+        """Column names of the estimating functions: the items without the
+        reference, then the tie parameters, as colnames(estfun) in R."""
+        if getattr(self, "worth", None) is not None:
+            return None
+        items = list(self.nd.items)
+        if self.ref is not None:
+            drop = set(_ref_index(self.ref, items))
+            items = [it for i, it in enumerate(items) if i not in drop]
+        return items + [f"tie{d}" for d in list(mod["ties"])[1:]]
+
+    def _parm_index(self, parm, ncol):
+        """0-based columns of ``parm``, given by names or 1-based positions
+        (``process[, control$parm]`` in partykit)."""
+        if isinstance(parm, (str, int, np.integer)):
+            parm = [parm]
+        names = getattr(self, "_estfun_names", None)
+        out = []
+        for p in parm:
+            if isinstance(p, str):
+                if names is None:
+                    raise NotImplementedError(
+                        "parm by name is not available with a worth formula; give positions")
+                if p not in names:
+                    raise ValueError(f"parm '{p}' is not a parameter of the node model "
+                                     "(the reference item has no estimating function)")
+                out.append(names.index(p))
+            else:
+                p = int(p)
+                if not 1 <= p <= ncol:
+                    raise ValueError("parm position out of range")
+                out.append(p - 1)
+        return out
+
     def fluctests(self, estfun, z, weights):
         c = self.control
         m = z.shape[1]
@@ -424,6 +488,10 @@ class _MOB:
             raise np.linalg.LinAlgError("Matrix is not positive semidefinite")
         J12 = V @ np.diag(np.sqrt(ev)) @ V.T
         process = process @ J12.T
+        # select the parameters to test, after decorrelation, as partykit does
+        if c["parm"] is not None:
+            process = process[:, self._parm_index(c["parm"], process.shape[1])]
+            k = process.shape[1]
         frm = c["trim"] if c["trim"] > 1 else math.ceil(nobs * c["trim"])
         frm = max(frm, self.minsize)
         to = nobs - frm
@@ -568,6 +636,7 @@ class _MOB:
             terminal = True
         if terminal:
             return Node(id, info)
+        self._estfun_names = self._names(mod)
         try:
             test = self.fluctests(mod["estfun"], self.Z[mask.astype(bool)], self.w[mask.astype(bool)])
         except (np.linalg.LinAlgError, ValueError, ZeroDivisionError):
